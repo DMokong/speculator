@@ -123,7 +123,9 @@ From then on:
 **Borderline policy (measured, 2026-07-05):** a single-run overall score inside **6.3–7.7**
 is not a settled verdict — band-edge test-retest sigma is 0.343, and the one artifact
 measured at 6.8/fail retested 7.3–8.3 across five reps. The gate skills re-dispatch for a
-median-of-3 (or ask for human review) whenever the overall is within 0.7 of the threshold. See `rubrics/comprehension.md` § Measured
+median-of-3 (or ask for human review) whenever the overall is within 0.7 of the threshold, and
+record `result: unsettled` until then. A dimension below the minimum or a blocking flag in any
+run is a final fail. See `rubrics/comprehension.md` § Measured
 reliability record.
 
 ## Keeping everything fresh: OKF bundle, graph, and visualize sheet

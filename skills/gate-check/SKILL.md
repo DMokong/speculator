@@ -104,7 +104,7 @@ When running Gate 2c:
 1. Dispatch the `speculator:comprehension-scorer:comprehension-scorer` agent following the dispatch contract in `${CLAUDE_PLUGIN_ROOT}/skills/sdlc-run/references/phase-comprehension.md` — precondition checks, diff-range resolution, and the full agent input table live there. Evidence goes to `{spec_dir}/{spec_name}/evidence/gate-2c-comprehension.yml`.
    - **Cold-read constraint**: the agent reads the spec + diff only — never the implementing session's reasoning, plan, or in-session context. Always dispatch a fresh subagent; never run the agent's logic inline (this matters most when the current session worked on the implementation).
    - **Blinding**: pass the weights and minimum inline — never the config path or the threshold.
-2. **Settle and stamp** per that reference's Step 5: an `overall` within 0.7 of the threshold needs a median-of-3 re-dispatch or human review, then this skill stamps `threshold` and `result`.
+2. **Check for a veto, settle, and stamp** per that reference's Step 5, in that order. A dimension below the minimum or a blocking flag is a final `fail`. Otherwise an `overall` within 0.7 of the threshold is stamped `result: unsettled` until a median-of-3 or a human review settles it. `unsettled` does not satisfy the gate.
 3. Read the stamped `gate-2c-comprehension.yml` and present results:
    - Show each dimension score with one-line reasoning
    - Show overall score and pass/fail against threshold

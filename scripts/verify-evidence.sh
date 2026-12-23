@@ -34,6 +34,12 @@
 #     out — its absent evidence is legitimate (no WARN, even with --strict).
 #     Out-of-enum spec risk_level is fail-safe: gate treated active, WARN names it.
 #     `enabled: false` keeps a gate off regardless of risk_levels.
+#   - borderline Gate 2c scores (within 0.7 of the recorded threshold): a pass
+#     needs a `borderline:` record showing a median-of-3 or a human review.
+#     `result: unsettled` always fails, override or not. A below-minimum
+#     dimension in ANY recorded run forces fail. A borderline pass with no record
+#     FAILS, except in a spec whose Gate 4 already passed (evidence older than
+#     the record): WARN there, FAIL with --strict.
 #
 # Usage: scripts/verify-evidence.sh [--strict] <spec-dir>
 #   e.g. scripts/verify-evidence.sh docs/specs/my-feature
@@ -192,6 +198,9 @@ def check_common(name, path, allow_na=False, na_note=""):
         if result == "pass" or (allow_na and result in ("n/a", "na")):
             note = f" ({na_note})" if (result != "pass" and na_note) else ""
             ok(f"{name}: result: {result}{note}")
+        elif result == "unsettled":
+            fail(f"{name}: result is 'unsettled' — a borderline score still needs a "
+                 "median-of-3 or a human review (an override does not settle it)")
         else:
             j = override_justification(data)
             if j:
@@ -216,7 +225,79 @@ def check_common(name, path, allow_na=False, na_note=""):
     return data
 
 
-def check_scorecard(name, data):
+BORDERLINE_HALF_WIDTH_TENTHS = 7  # keep in step with asbuilt/src/evidence.ts
+
+
+def filled(v):
+    return isinstance(v, str) and bool(v.strip())
+
+
+def check_borderline(name, data, spec_closed):
+    """Gate 2c only. Checks the `borderline:` record against the recorded
+    scores and returns the decision of a valid human review, else None."""
+    overall, threshold = data.get("overall"), data.get("threshold")
+    dim_min = data.get("per_dimension_minimum")
+    result = str(data.get("result") or "").strip().lower()
+    record = data.get("borderline")
+    if result not in ("pass", "fail"):
+        return None  # unsettled already failed in check_common; n/a has no score
+    if record is None:
+        if result == "pass" and is_num(overall) and is_num(threshold) and in_band(overall, threshold):
+            msg = (f"{name}: overall {overall} is within 0.7 of threshold {threshold} but no "
+                   "borderline record shows a median-of-3 or human review")
+            if spec_closed and not strict:
+                warn(msg + " — spec already closed; use --strict to fail on this")
+            else:
+                fail(msg)
+        return None
+    if not isinstance(record, dict):
+        fail(f"{name}: borderline record is not a mapping")
+        return None
+
+    runs = record.get("runs")
+    runs = runs if isinstance(runs, list) else []
+    well_formed = bool(runs) and all(
+        isinstance(x, dict) and is_num(x.get("overall")) and isinstance(x.get("dimensions"), dict)
+        and x["dimensions"] and all(is_num(d) for d in x["dimensions"].values()) for x in runs)
+    if not well_formed:
+        fail(f"{name}: borderline record must list every run's overall and dimensions")
+        return None
+    low = [f"run {i} {d}={n}" for i, x in enumerate(runs, 1)
+           for d, n in x["dimensions"].items() if is_num(dim_min) and n < float(dim_min)]
+    if low and result == "pass":
+        fail(f"{name}: result is 'pass' but a recorded run is below the dimension minimum "
+             f"{dim_min}: {', '.join(low)}")
+        return None
+    if not (is_num(overall) and is_num(threshold) and in_band(runs[0]["overall"], threshold)):
+        fail(f"{name}: borderline record present but run 1 was not within 0.7 of the threshold")
+        return None
+
+    state = record.get("state")
+    if state == "median_of_3":
+        overalls = sorted(float(x["overall"]) for x in runs)
+        if len(runs) != 3 or abs(overalls[1] - float(overall)) > 1e-9:
+            fail(f"{name}: median_of_3 needs three runs whose median equals the recorded overall {overall}")
+        else:
+            ok(f"{name}: borderline score settled by median-of-3")
+        return None
+    if state == "human_review":
+        h = record.get("human_review")
+        if (isinstance(h, dict) and filled(h.get("reviewer")) and filled(h.get("reason"))
+                and h.get("decision") in ("pass", "fail") and h["decision"] == result
+                and float(runs[0]["overall"]) == float(overall)):
+            ok(f"{name}: borderline score settled by human review ({h['decision']})")
+            return h["decision"]
+        fail(f"{name}: human_review needs a reviewer, a reason, and a decision matching result '{result}'")
+        return None
+    fail(f"{name}: borderline state is '{state}' (expected median_of_3 or human_review)")
+    return None
+
+
+def in_band(overall, threshold):
+    return int(abs(float(overall) - float(threshold)) * 10 + 0.5) <= BORDERLINE_HALF_WIDTH_TENTHS
+
+
+def check_scorecard(name, data, human_decision=None):
     """Recompute weighted overall from weights recorded in the evidence file,
     and check recorded result against recorded threshold + dimension minimums.
 
@@ -258,7 +339,10 @@ def check_scorecard(name, data):
     if not is_num(overall) or not is_num(threshold):
         skip(f"{name}: overall/threshold not both recorded — result-consistency check skipped")
         return
-    expected = "pass" if float(overall) >= float(threshold) else "fail"
+    if result == "unsettled":
+        return  # already failed in check_common
+    # A human review decides a borderline score; the vetoes below still apply.
+    expected = human_decision or ("pass" if float(overall) >= float(threshold) else "fail")
     low = []
     if is_num(dim_min) and dims:
         low = sorted(d for d, v in dims.items() if v < float(dim_min))
@@ -377,6 +461,12 @@ for fname, kind in (("gate-1-scorecard.yml", "scorecard"),
         check_gate2(fname, data)
 
 # --- Opt-in gates (gates.<name>.enabled: true in .claude/sdlc.local.md) ---
+try:
+    with open(os.path.join(ev_dir, "gate-4-summary.yml"), encoding="utf-8") as fh:
+        gate4 = yaml.safe_load(fh)
+except (OSError, yaml.YAMLError):
+    gate4 = None
+spec_closed = isinstance(gate4, dict) and str(gate4.get("result") or "").strip().lower() == "pass"
 gates_cfg = config.get("gates") if isinstance(config.get("gates"), dict) else {}
 if not os.path.isfile(config_path):
     skip(f"opt-in gate checks: {config_path} not found")
@@ -409,7 +499,10 @@ for gate_name, fname, kind, alt_fname in (
     # Prefer the primary filename; fall back to the alt (mode-specific) file
     # only when the primary is absent and the alt is present.
     active_fname, active_path = fname, path
-    if not os.path.isfile(path) and alt_path is not None and os.path.isfile(alt_path):
+    # With mode: asbuilt that file IS the gate: a leftover legacy file must not
+    # hide its result.
+    alt_is_live = isinstance(g, dict) and str(g.get("mode") or "").strip().lower() == "asbuilt"
+    if alt_path is not None and os.path.isfile(alt_path) and (alt_is_live or not os.path.isfile(path)):
         active_fname, active_path = alt_fname, alt_path
     names = fname if alt_fname is None else f"{fname} or {alt_fname}"
     if not enabled and not os.path.isfile(active_path):
@@ -437,7 +530,8 @@ for gate_name, fname, kind, alt_fname in (
         warn(f"{active_fname}: gates.{gate_name}.enabled is true but result is 'n/a' — "
              "acceptable only with a recorded rationale (e.g. gate enabled post-closure)")
     if data is not None and kind == "scorecard":
-        check_scorecard(active_fname, data)
+        human = check_borderline(active_fname, data, spec_closed) if gate_name == "comprehension" else None
+        check_scorecard(active_fname, data, human)
 
 print()
 summary = f"{passes} passed, {failures} failed, {skips} skipped, {warns} warnings"
@@ -476,6 +570,12 @@ for f in gate-1-scorecard.yml gate-2-quality.yml gate-3-review.yml; do
     FAILURES=$((FAILURES + 1))
   else
     echo "❌ $f: no top-level result field"
+    FAILURES=$((FAILURES + 1))
+  fi
+done
+for f in gate-2c-comprehension.yml gate-2c-asbuilt.yml; do
+  if [ -f "$EV_DIR/$f" ] && grep -qE '^result:[[:space:]]*.?unsettled' "$EV_DIR/$f"; then
+    echo "❌ $f: result is 'unsettled' (borderline score not settled)"
     FAILURES=$((FAILURES + 1))
   fi
 done

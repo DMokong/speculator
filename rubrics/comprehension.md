@@ -399,6 +399,8 @@ The gate passes only when **all three conditions** are met:
 If any condition fails: `result: fail`
 If all pass: `result: pass`
 
+**Exception — borderline scores.** When conditions 2 and 3 hold and the overall is within 0.7 of the threshold, one run settles nothing: the result is `unsettled` until a median-of-3 or a human review decides. Conditions 2 and 3 apply to **every** run. A below-minimum dimension or a blocking flag in any run is a `fail` that neither the median nor a human review can lift.
+
 When failing, clearly state which condition(s) caused the failure so the artifact author (the comprehension agent on a re-run, or a human revising) knows exactly what to fix.
 
 ---
@@ -454,7 +456,17 @@ dimensions:
 overall: {weighted, 1 decimal, half-up}
 threshold:                  # the scorer leaves this unset — stamped by the invoking skill
 per_dimension_minimum: {the minimum provided inline}
-result:                     # the scorer leaves this unset — stamped by the invoking skill (pass | fail)
+result:                     # the scorer leaves this unset — stamped by the invoking skill (pass | fail | unsettled)
+
+borderline:                 # added by the invoking skill, only when run 1 was borderline
+  state: unsettled | median_of_3 | human_review
+  runs:                     # every run: one for unsettled/human_review, three for median_of_3
+    - {run: 1, overall: {1 decimal}, dimensions: {all four}}
+  median_run: {N}           # median_of_3 only; ties on the median overall go to the lowest run number
+  human_review:             # human_review only
+    reviewer: "<who decided>"
+    decision: pass | fail
+    reason: "<why>"
 
 flags:
   blocking: []

@@ -243,6 +243,15 @@ done
 check "code-reviewer treats 2c evidence as claims" "grep -qF 'claims to verify, not facts' '$ROOT/agents/code-reviewer/AGENT.md'"
 check "asbuilt-gate implements median-of-3" "grep -qF -- '--judge-reruns evidence/asbuilt-judge-2.yml,evidence/asbuilt-judge-3.yml' '$ASBUILT_GATE_SKILL'"
 check "legacy gate implements median-of-3" "grep -qF 'median-of-3' '$PHASE_COMPREHENSION'"
+check "asbuilt-gate has no hardcoded per-dimension minimum" "! grep -qE -- '--per-dimension-minimum [0-9]' '$ASBUILT_GATE_SKILL'"
+check "asbuilt-gate documents the human-review route" "grep -qF -- '--human-review evidence/asbuilt-human-review.yml' '$ASBUILT_GATE_SKILL'"
+check "legacy gate checks for a veto before the borderline rule" "[ \$(grep -n '^### Check for a veto' '$PHASE_COMPREHENSION' | cut -d: -f1) -lt \$(grep -n '^### Settle a borderline score' '$PHASE_COMPREHENSION' | cut -d: -f1) ]"
+for f in "$ASBUILT_GATE_SKILL" "$PHASE_COMPREHENSION"; do
+  check "repeat judges get private output directories (${f#"$ROOT"/})" "grep -qF 'mktemp -d' '$f' && grep -qF 'Name neither the first directory nor' '$f'"
+done
+for f in "$SDLC_RUN" "$ROOT/skills/sdlc-status/SKILL.md" "$PHASE_REVIEW" "$GATE_CHECK" "$PHASE_COMPREHENSION" "$ASBUILT_GATE_SKILL" "$ROOT/scripts/verify-evidence.sh" "$ROOT/rubrics/comprehension.md"; do
+  check "handles result: unsettled (${f#"$ROOT"/})" "grep -q 'unsettled' '$f'"
+done
 check "asbuilt-gate states the live case" "grep -qF 'this IS the live Gate 2c' '$ASBUILT_GATE_SKILL'"
 check "asbuilt-gate stamps resolved model IDs" "! grep -qE -- '--(judge|generator)-model claude-sonnet( |\$)' '$ASBUILT_GATE_SKILL'"
 

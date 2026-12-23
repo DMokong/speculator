@@ -75,7 +75,7 @@ After resolving the spec, determine where the pipeline left off by checking evid
 | 3a | Gate 2 exists, gate 2b active for this spec (`gates.eval-quality.enabled: true` + `risk_levels` match), no `evidence/gate-2b-eval-quality.yml` | Phase 3a: Eval Quality (Gate 2b) |
 | 3a-retry | `evidence/gate-2b-eval-quality.yml` exists but `result` is not `pass` | Phase 3a: Eval Quality (Gate 2b) |
 | 3b | Gate 2b satisfied (or not active), gate 2c active for this spec (`gates.comprehension.enabled: true` + `risk_levels` match), no `evidence/gate-2c-comprehension.yml` (or `evidence/gate-2c-asbuilt.yml` when `mode: asbuilt`) | Phase 3b: Comprehension (Gate 2c) |
-| 3b-retry | `evidence/gate-2c-comprehension.yml` (or `evidence/gate-2c-asbuilt.yml` when `mode: asbuilt`) exists but `result` is not `pass` | Phase 3b: Comprehension (Gate 2c) |
+| 3b-retry | `evidence/gate-2c-comprehension.yml` (or `evidence/gate-2c-asbuilt.yml` when `mode: asbuilt`) exists but `result` is not `pass` (e.g. `fail`, or `unsettled` for a borderline score awaiting a median-of-3 or human review) | Phase 3b: Comprehension (Gate 2c) |
 | 4 | Gate 2 exists (and 2b/2c each satisfied if active for this spec), no `evidence/gate-3-review.yml` | Phase 4: Review |
 | 5 | Gate 3 exists, no `evidence/gate-4-summary.yml` | Phase 5: Close |
 | 6 | All required gates exist | Pipeline complete — nothing to do |

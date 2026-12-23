@@ -35,7 +35,7 @@ Show the user where their spec currently stands in the quality pipeline.
 4. **For each spec, check gate evidence**: Look in the spec's evidence directory using the correct base path (worktree or main). Evidence files per gate: `gate-1-scorecard.yml`, `gate-2a-eval-intent.yml`, `gate-2-quality.yml`, `gate-2b-eval-quality.yml`, `gate-2c-comprehension.yml` (or `gate-2c-asbuilt.yml` when `gates.comprehension.mode: asbuilt`), `gate-3-review.yml`, `gate-4-summary.yml`.
 
 5. **Display status**: Show a clear pipeline view for each active spec. Rows appear in pipeline execution order: Gate 1, Gate 2a, Gate 2, Gate 2b, Gate 2c, Gate 3, Gate 4. Opt-in gate rows (2a/2b/2c) are conditional:
-   - Config block present with `enabled: true` and the gate active for this spec (no `risk_levels`, or the spec's risk_level is in the list) → render the row with PASS/FAIL/PENDING based on evidence
+   - Config block present with `enabled: true` and the gate active for this spec (no `risk_levels`, or the spec's risk_level is in the list) → render the row with PASS/FAIL/UNSETTLED/PENDING based on evidence
    - Config block present with `enabled: true` but risk-bound-out for this spec (`risk_levels` present and the spec's risk_level not in it) → render the row as `SKIPPED (risk)`
    - Config block present with `enabled: false` → render the row as SKIPPED (any `risk_levels` key is inert on a disabled gate)
    - Config block absent → omit the row entirely
@@ -66,6 +66,7 @@ Active worktrees: memory-phase-1-5, add-user-auth
 Use these indicators:
 - PASS — evidence exists, result is pass (for Gate 2a, `override-pass` also counts as PASS)
 - FAIL — evidence exists, result is fail
+- UNSETTLED — Gate 2c evidence exists with `result: unsettled`: a borderline score awaiting a median-of-3 or human review. Not a pass; treat it as the first pending gate and suggest `/sdlc gate comprehension`
 - PENDING — no evidence yet
 - SKIPPED — gate not required in project config (also used for opt-in gates with `enabled: false`)
 - SKIPPED (risk) — opt-in gate enabled but risk-bound-out for this spec: the block's `risk_levels` allowlist excludes the spec's effective risk_level (out-of-enum risk_level values are fail-safe: treat the gate as active and render PENDING, noting the unrecognized value)

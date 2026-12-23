@@ -33,6 +33,11 @@ If the file exists with `result: fail`, treat this run as a re-attempt: read the
 `flags` block if you will pass it as feedback, then delete the file before
 dispatching. Its stamped `threshold` and `result` would unblind the scorer.
 
+If the file exists with `result: unsettled`, a borderline score is waiting. Do not
+start over and do not proceed to Gate 3: go to "Settle a borderline score" in
+step 5 with the recorded run as run 1. (`mode: asbuilt`: the same, in Step 6 of
+the asbuilt-gate skill.)
+
 ## 2. Verify preconditions
 
 Before dispatching, confirm:
@@ -96,34 +101,72 @@ without inheriting the implementer's chain of thought. From interactive
 
 ## 5. Handle the result
 
-### Settle a borderline score first (median-of-3)
+Work through these in order. The veto check comes first.
 
-Read `gates.comprehension.threshold` (default 7.0). If the artifact's `overall`
-is within 0.7 of it (6.3–7.7 at the default), one run cannot settle the gate:
-a retest can land on the other side. This applies to near-passes and near-fails
-alike. Before stamping anything:
+### Check for a veto
 
-1. Move the artifact to `evidence/comprehension-run-1.yml`.
-2. Dispatch the scorer twice more, in parallel, with the same prompt and only
-   `output_path` changed: `evidence/comprehension-run-2.yml` and
-   `evidence/comprehension-run-3.yml`. Do not tell the scorers why.
-3. Copy the run with the median `overall` to `gate-2c-comprehension.yml`. Copy
-   every flag from the other two runs into the matching list, prefixed
-   `run N: ` — defects found by only one run are still defects.
-4. Add `borderline: {run_overalls: [a, b, c], median_run: N}` to that file.
+If any dimension is below the minimum, or `flags.blocking` is not empty, stamp
+`threshold:` and `result: fail` now and go to the `result: fail` table below. A
+veto is final whatever the overall score: it never triggers the borderline rule.
+In particular, **Spec Fidelity below the minimum: escalate, do not re-dispatch.**
 
-If two more dispatches are not possible, or the user prefers it, a human may
-decide instead. Record `borderline: {human_review: {reviewer, decision, reason}}`.
-A human `fail` is stamped `fail`. A human pass over a failing score uses the
-evidence file's normal `override:` block. Never stamp a borderline
-single run without one of these two.
+### Settle a borderline score (median-of-3)
+
+Read `gates.comprehension.threshold` (default 7.0). With no veto, an `overall`
+within 0.7 of it (6.3–7.7 at the default) cannot be settled by one run: a retest
+can land on the other side. This applies to near-passes and near-fails alike.
+
+First stamp `threshold:`, `result: unsettled`, and this record, so an interrupted
+run cannot resume past the gate:
+
+```yaml
+borderline:
+  state: unsettled          # then median_of_3 or human_review
+  runs:                     # every run, in order
+    - {run: 1, overall: 7.1, dimensions: {ac_coverage: 7, accuracy: 7, spec_fidelity: 7, scope_containment: 8}}
+```
+
+Then settle it in one of two ways.
+
+*Either* score twice more:
+
+1. Make three separate private directories with `mktemp -d`, outside the repo.
+   **Move** `gate-2c-comprehension.yml` into the first, so no score, threshold or
+   result is left where the next scorers read.
+2. Dispatch the scorer twice, in parallel, with the same prompt and only
+   `output_path` changed: one file in the second directory, one in the third.
+   Name neither the first directory nor the other scorer's. Do not tell the
+   scorers why.
+3. When **both** have finished, move the three files to
+   `evidence/comprehension-run-1.yml`, `-run-2.yml` and `-run-3.yml`, and copy the
+   run with the median `overall` to `gate-2c-comprehension.yml`. When runs share
+   the median overall, use the lowest run number.
+4. Copy every flag from the other two runs into the matching list, prefixed
+   `run N: `. For every dimension below the minimum in **any** run, add a blocking
+   flag naming the run, the dimension and the score.
+5. Record `borderline:` with `state: median_of_3`, `median_run: N`, and all three
+   entries under `runs`.
+
+If a dispatch fails, move run 1's file back and leave it `unsettled`.
+
+*Or* ask a human to read the artifact and decide. Record `state: human_review` and
+`human_review: {reviewer, decision, reason}` (`decision` is `pass` or `fail`)
+beside `runs`. Never fill this in without a human's answer.
+
+In headless mode with neither available, leave `result: unsettled`, commit it, and
+stop with instructions.
 
 ### Stamp the result
 
 This skill — not the scorer — writes `threshold:` and `result:` into
-`gate-2c-comprehension.yml`: `pass` only if `overall` >= threshold AND every
-dimension >= the minimum AND `flags.blocking` is empty; otherwise `fail`. Then
-route on `result` and on which (if any) dimension is below the minimum.
+`gate-2c-comprehension.yml`:
+
+- `fail` if any dimension in **any** run is below the minimum, or
+  `flags.blocking` is not empty. No median and no human review changes this.
+- otherwise the human's `decision`, if one settled a borderline score
+- otherwise `pass` if `overall` >= threshold, else `fail`
+
+Then route on `result` and on which (if any) dimension is below the minimum.
 
 ### `result: pass`
 
@@ -155,7 +198,8 @@ headless mode, commit the failing evidence and exit with instructions.
 ### Re-dispatch with feedback
 
 When re-dispatching after an artifact-quality failure, pass the previous
-artifact's `flags` block as additional context. The agent's instructions
+artifact's `flags` block as additional context, then delete the stamped file and
+any `evidence/comprehension-run-*.yml` before dispatching. The agent's instructions
 include a "previous-attempt feedback" branch that consumes this and targets
 the named issues.
 

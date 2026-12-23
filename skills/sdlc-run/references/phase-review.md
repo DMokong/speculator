@@ -1,5 +1,7 @@
 # Phase 4: Code Review (Gate 3)
 
+0. **If Gate 2c is active for this spec, its evidence must have `result: pass`.** On `unsettled`, `fail` or a missing file, stop and return to Phase 3b.
+
 1. **Dispatch the `speculator:code-reviewer:code-reviewer` agent** with:
    - Spec path
    - Plan path

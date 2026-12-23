@@ -285,9 +285,10 @@ close:
 # /spec run autonomy thresholds
 # Checked against measured scorer noise: overall test-retest sigma, same specs,
 # 5 reps each, is 0.15-0.26 on claude-sonnet-5-6 (0.18-0.86 on
-# claude-sonnet-4-6; benchmarks/results/test-retest-sigma*.yml). Full-auto sits
-# 5 sigmas clear of the guided threshold; the 0.2 step between 8.3 and 8.5 is
-# within noise on both models. claude-sonnet-5-6 also scored those specs 1.8-1.9
+# claude-sonnet-4-6; benchmarks/results/test-retest-sigma*.yml). Measured
+# against the worst spec, full-auto sits 5.1 sigmas clear of the guided threshold
+# on claude-sonnet-5-6 but only 1.5 on claude-sonnet-4-6. The 0.2 step between
+# 8.3 and 8.5 is within noise on both. claude-sonnet-5-6 also scored those specs 1.8-1.9
 # points lower than claude-sonnet-4-6 did, so do not compare scores across models.
 run:
   self_improvement_trigger: 8.5   # score below this triggers refinement loop

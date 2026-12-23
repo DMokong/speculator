@@ -48,6 +48,8 @@ export interface AssembleOptions {
   judgePath: string;
   /** The two repeat judge files of a borderline run (median-of-3). Exactly two, or absent. */
   judgeRerunPaths?: string[];
+  /** A human's decision on a borderline run (reviewer, decision, reason), instead of reruns. */
+  humanReviewPath?: string;
   specId: string;
   diffRange: string;
   manifestPath?: string;
@@ -248,27 +250,63 @@ export function isBorderline(overall: number, threshold: number): boolean {
   return Math.round(Math.abs(overall - threshold) * 10) <= BORDERLINE_HALF_WIDTH_TENTHS;
 }
 
+export type GateResult = "pass" | "fail" | "unsettled";
+
+interface HumanReview {
+  reviewer: string;
+  decision: "pass" | "fail";
+  reason: string;
+}
+
+/** Parses a human-review file: exactly `reviewer`, `decision` (pass|fail) and `reason`, all non-empty. */
+function parseHumanReview(path: string): HumanReview {
+  const parsed: unknown = parse(readFileSync(path, "utf8"));
+  if (!isPlainObject(parsed)) {
+    throw new Error(`human review file at ${path} must parse to a YAML mapping`);
+  }
+  const { reviewer, decision, reason, ...extra } = parsed;
+  const filled = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+  if (!filled(reviewer) || !filled(reason) || (decision !== "pass" && decision !== "fail") || Object.keys(extra).length > 0) {
+    throw new Error("human review file must have exactly: reviewer (text), decision (pass|fail), reason (text)");
+  }
+  return { reviewer, decision, reason };
+}
+
+function dimensionsBelowMinimum(run: ParsedJudge, minimum: number): DimensionKey[] {
+  return DIMENSION_KEYS.filter((k) => run.dimensions[k] < minimum);
+}
+
 /**
  * Combines the three judge runs of a borderline artifact. The run with the
  * median `overall` supplies the dimensions and reasoning, so the recorded
- * overall stays recomputable from one real run. Finding discovery is
- * stochastic at the band edge, so flags from the other two runs are kept
- * (prefixed with their run number) rather than dropped with their scores.
+ * overall stays recomputable from one real run; when several runs share the
+ * median overall, the lowest run number supplies them. Finding discovery is
+ * stochastic at the band edge, so nothing another run found is dropped: its
+ * flags are kept (prefixed with the run number), and a dimension below the
+ * minimum in ANY run becomes a blocking flag. The median settles only the
+ * overall score — it never outvotes a veto.
  */
-function combineJudgeRuns(runs: ParsedJudge[]): { judge: ParsedJudge; medianRun: number } {
-  const order = runs
-    .map((run, index) => ({ index, overall: computeOverall(run.dimensions) }))
-    .sort((a, b) => a.overall - b.overall || a.index - b.index);
-  const medianIndex = order[1]?.index ?? 0;
+function combineJudgeRuns(runs: ParsedJudge[], minimum: number): { judge: ParsedJudge; medianRun: number } {
+  const overalls = runs.map((run) => computeOverall(run.dimensions));
+  const medianIndex = overalls.indexOf([...overalls].sort((a, b) => a - b)[1] as number);
   const median = runs[medianIndex] as ParsedJudge;
   const merge = (key: keyof JudgeFlags) => [
     ...median.flags[key],
     ...runs.flatMap((run, i) => (i === medianIndex ? [] : run.flags[key].map((f) => `judge run ${i + 1}: ${f}`))),
   ];
+  const vetoes = runs.flatMap((run, i) =>
+    dimensionsBelowMinimum(run, minimum).map(
+      (k) => `judge run ${i + 1}: ${k} ${run.dimensions[k]} is below the per-dimension minimum ${minimum}`,
+    ),
+  );
   return {
     judge: {
       ...median,
-      flags: { blocking: merge("blocking"), recommended: merge("recommended"), advisory: merge("advisory") },
+      flags: {
+        blocking: [...merge("blocking"), ...vetoes],
+        recommended: merge("recommended"),
+        advisory: merge("advisory"),
+      },
     },
     medianRun: medianIndex + 1,
   };
@@ -301,8 +339,18 @@ function renderUnexplainedAdvisories(report: MechanicalReport): string[] {
  */
 export function assembleEvidence(opts: AssembleOptions): {
   evidence: Record<string, unknown>;
-  result: "pass" | "fail";
+  result: GateResult;
 } {
+  // A NaN bar would make every "below" comparison false and silently disable
+  // the threshold and the per-dimension veto.
+  for (const [name, value] of [
+    ["--threshold", opts.threshold],
+    ["--per-dimension-minimum", opts.perDimensionMinimum],
+  ] as const) {
+    if (!Number.isFinite(value) || value < 1 || value > 10) {
+      throw new Error(`${name} must be a number from 1 to 10 (got: ${value})`);
+    }
+  }
   const rerunPaths = opts.judgeRerunPaths ?? [];
   if (rerunPaths.length !== 0 && rerunPaths.length !== 2) {
     throw new Error(`--judge-reruns takes exactly two judge files (got ${rerunPaths.length})`);
@@ -311,8 +359,12 @@ export function assembleEvidence(opts: AssembleOptions): {
     throw new Error("--judge-reruns must name judge files from separate dispatches (duplicate path)");
   }
   const judgeRuns = [opts.judgePath, ...rerunPaths].map(parseJudgeFile);
+  const firstRun = judgeRuns[0] as ParsedJudge;
   const { judge, medianRun } =
-    judgeRuns.length === 3 ? combineJudgeRuns(judgeRuns) : { judge: judgeRuns[0] as ParsedJudge, medianRun: 1 };
+    judgeRuns.length === 3
+      ? combineJudgeRuns(judgeRuns, opts.perDimensionMinimum)
+      : { judge: firstRun, medianRun: 1 };
+  const humanReview = opts.humanReviewPath === undefined ? undefined : parseHumanReview(opts.humanReviewPath);
   const graphUnavailable = opts.graphUnavailable === true;
 
   let mechanical: MechanicalReport | { skipped: true };
@@ -352,14 +404,50 @@ export function assembleEvidence(opts: AssembleOptions): {
 
   const overall = computeOverall(judge.dimensions);
 
-  const anyDimensionBelowMinimum = DIMENSION_KEYS.some((k) => judge.dimensions[k] < opts.perDimensionMinimum);
-  const result: "pass" | "fail" =
-    mechanicalBlocking || anyDimensionBelowMinimum || overall < opts.threshold ? "fail" : "pass";
-
   const flags: JudgeFlags = {
     blocking: [...judge.flags.blocking, ...mechanicalBlockingFlags],
     recommended: [...judge.flags.recommended],
     advisory: [...judge.flags.advisory, ...unexplainedAdvisories, ...(graphUnavailable ? ["graph_unavailable"] : [])],
+  };
+
+  // A veto is final whatever the score: neither reruns nor a human review of
+  // a borderline score may be used to get past one.
+  const firstRunVetoed =
+    mechanicalBlocking ||
+    firstRun.flags.blocking.length > 0 ||
+    dimensionsBelowMinimum(firstRun, opts.perDimensionMinimum).length > 0;
+  const borderline = !firstRunVetoed && isBorderline(computeOverall(firstRun.dimensions), opts.threshold);
+  if (rerunPaths.length > 0 && humanReview !== undefined) {
+    throw new Error("--judge-reruns and --human-review are alternatives: pass one, not both");
+  }
+  if ((rerunPaths.length > 0 || humanReview !== undefined) && !borderline) {
+    throw new Error(
+      `run 1 was not borderline (${firstRunVetoed ? "it was vetoed" : "its overall is not within 0.7 of the threshold"}), so its result stands: --judge-reruns and --human-review do not apply`,
+    );
+  }
+
+  const vetoed =
+    mechanicalBlocking ||
+    flags.blocking.length > 0 ||
+    judgeRuns.some((run) => dimensionsBelowMinimum(run, opts.perDimensionMinimum).length > 0);
+  let result: GateResult;
+  if (vetoed) {
+    result = "fail";
+  } else if (borderline && judgeRuns.length === 1) {
+    result = humanReview?.decision ?? "unsettled";
+  } else {
+    result = overall >= opts.threshold ? "pass" : "fail";
+  }
+
+  const borderlineRecord = {
+    state: judgeRuns.length === 3 ? "median_of_3" : humanReview !== undefined ? "human_review" : "unsettled",
+    runs: judgeRuns.map((run, i) => ({
+      run: i + 1,
+      overall: computeOverall(run.dimensions),
+      dimensions: { ...run.dimensions },
+    })),
+    ...(judgeRuns.length === 3 ? { median_run: medianRun } : {}),
+    ...(humanReview !== undefined ? { human_review: humanReview } : {}),
   };
 
   const generatorArtifact = relative(dirname(opts.outPath), opts.artifactPath);
@@ -376,15 +464,13 @@ export function assembleEvidence(opts: AssembleOptions): {
       model: opts.judgeModel,
       dispatch_record: "judge-dispatch.md",
       blinded: true,
-      ...(judgeRuns.length === 3
-        ? { run_overalls: judgeRuns.map((run) => computeOverall(run.dimensions)), median_run: medianRun }
-        : {}),
     },
     weights: WEIGHTS,
     dimensions: judge.dimensions,
     overall,
     threshold: opts.threshold,
     per_dimension_minimum: opts.perDimensionMinimum,
+    ...(borderline ? { borderline: borderlineRecord } : {}),
     result,
     result_stamped_by: "invoker",
     flags,
@@ -399,7 +485,7 @@ export function assembleEvidence(opts: AssembleOptions): {
 }
 
 export const CLI_USAGE =
-  "bun asbuilt/src/evidence.ts --artifact <p> (--mechanical <p.json> | --graph-unavailable) --judge <p.yml> [--judge-reruns <p2.yml,p3.yml>] --spec-id SPEC-NNN --diff-range <r> [--manifest <p>] --threshold <n> --per-dimension-minimum <n> --generator-model <s> --judge-model <s> --out <p>";
+  "bun asbuilt/src/evidence.ts --artifact <p> (--mechanical <p.json> | --graph-unavailable) --judge <p.yml> [--judge-reruns <p2.yml,p3.yml> | --human-review <p.yml>] --spec-id SPEC-NNN --diff-range <r> [--manifest <p>] --threshold <n> --per-dimension-minimum <n> --generator-model <s> --judge-model <s> --out <p>";
 
 // CLI entry guard — no module-level side effects (importing this file for
 // tests must never trigger a CLI run; see claw-8cjf.2 / extract.ts).
@@ -409,6 +495,7 @@ if (import.meta.main) {
   const graphUnavailableFlag = hasFlag("--graph-unavailable");
   const judgePath = argValue("--judge");
   const judgeRerunsRaw = argValue("--judge-reruns");
+  const humanReviewPath = argValue("--human-review");
   const specId = argValue("--spec-id");
   const diffRange = argValue("--diff-range");
   const manifestPath = argValue("--manifest");
@@ -432,7 +519,7 @@ if (import.meta.main) {
   ) {
     console.error(CLI_USAGE);
     console.error("  Note: --manifest is ignored under --graph-unavailable — graph_manifest_hash is always written null.");
-    console.error("  Exit codes: 0 = evidence assembled (see stdout for result=pass|fail); 2 = usage or contract error.");
+    console.error("  Exit codes: 0 = evidence assembled (see stdout for result=pass|fail|unsettled); 2 = usage or contract error.");
     process.exit(2);
   }
 
@@ -447,6 +534,7 @@ if (import.meta.main) {
     judgeModel,
     outPath,
     ...(judgeRerunsRaw !== undefined ? { judgeRerunPaths: judgeRerunsRaw.split(",") } : {}),
+    ...(humanReviewPath !== undefined ? { humanReviewPath } : {}),
     ...(manifestPath !== undefined ? { manifestPath } : {}),
     ...(graphUnavailableFlag ? { graphUnavailable: true as const } : { mechanicalPath }),
   };
@@ -461,10 +549,9 @@ if (import.meta.main) {
     // assembler/contract error (blinding violation, invalid dims, unreadable
     // input) exits non-zero, via the catch below.
     console.log(`Wrote ${outPath} (result=${result})`);
-    const mechanicallyBlocked = (evidence.mechanical as { blocking?: boolean }).blocking === true;
-    if (!judgeRerunsRaw && !mechanicallyBlocked && isBorderline(evidence.overall as number, opts.threshold)) {
+    if (result === "unsettled") {
       console.log(
-        `borderline=true (overall ${evidence.overall} is within 0.7 of ${opts.threshold}) — not a settled verdict: re-judge twice and pass --judge-reruns, or get human review`,
+        `borderline=true (overall ${evidence.overall} is within 0.7 of ${opts.threshold}): not a verdict. Re-judge twice and pass --judge-reruns, or pass --human-review`,
       );
     }
     process.exit(0);
