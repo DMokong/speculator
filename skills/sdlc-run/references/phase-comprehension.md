@@ -20,23 +20,35 @@ configs). When `gates.comprehension.mode: asbuilt` is configured, dispatch
 per `${CLAUDE_PLUGIN_ROOT}/skills/asbuilt-gate/SKILL.md` instead — the
 invoking skill reads the threshold and stamps `result` itself, and re-judges
 borderline scores (see that skill's Step 6); the evidence file is `evidence/gate-2c-asbuilt.yml` and
-satisfies Gate 2c when `result: pass`. When `mode` is absent or `legacy`,
+satisfies Gate 2c when `result: pass`. That skill checks for an unsettled score
+before it regenerates anything; do not skip that check. When `mode` is absent or `legacy`,
 continue with Steps 1-6 below unchanged.
 
 ## 1. Check for existing evidence
 
-If `evidence/gate-2c-comprehension.yml` already exists with `result: pass`, skip
-this phase and proceed to Gate 3. The artifact persists across pipeline runs and
-should not be regenerated unless the diff has changed.
+Look for an unsettled score first. If the file is missing on disk but committed
+with `result: unsettled`, an earlier settling run was interrupted: restore it from
+`HEAD`.
+
+**Unsettled** means `result: unsettled`, or `result: pass` with `overall` within
+0.7 of `threshold` and no `borderline:` record (evidence from before v2.22.0). Do
+not skip the phase and do not proceed to Gate 3. Resolve the diff and its hash
+(step 3), then:
+
+- **`diff_sha` in the file equals the current hash:** go to "Settle a borderline
+  score" in step 5 with the recorded run as run 1. Do not start over: that would
+  let repeated runs re-roll the score.
+- **It differs, or none is recorded:** run 1 read other code. Never mix runs over
+  different diffs. Say so, delete the file and any `comprehension-run-*.yml`, and
+  start over at step 2.
+
+Otherwise, if the file exists with `result: pass`, skip this phase and proceed to
+Gate 3. The artifact persists across pipeline runs and should not be regenerated
+unless the diff has changed.
 
 If the file exists with `result: fail`, treat this run as a re-attempt: read the
 `flags` block if you will pass it as feedback, then delete the file before
 dispatching. Its stamped `threshold` and `result` would unblind the scorer.
-
-If the file exists with `result: unsettled`, a borderline score is waiting. Do not
-start over and do not proceed to Gate 3: go to "Settle a borderline score" in
-step 5 with the recorded run as run 1. (`mode: asbuilt`: the same, in Step 6 of
-the asbuilt-gate skill.)
 
 ## 2. Verify preconditions
 
@@ -66,6 +78,14 @@ Gate 2c needs a diff to read. Resolve it in this order:
 Pass the resolved diff range (not the full diff text) to the agent — the agent
 re-runs `git diff` itself, so the call stays reproducible.
 
+Every diff the agent reads must leave out this spec's evidence folder: committed
+evidence can hold an earlier run's scores and the threshold. Pass the folder as
+`evidence_dir`, and compute the diff hash the same way:
+
+```
+git -C <worktree_root> diff <diff_range> -- . ':(exclude)<evidence_dir>' | git hash-object --stdin
+```
+
 ## 4. Dispatch the comprehension-scorer agent
 
 Dispatch the `speculator:comprehension-scorer:comprehension-scorer` agent with these inputs:
@@ -75,6 +95,7 @@ Dispatch the `speculator:comprehension-scorer:comprehension-scorer` agent with t
 | `spec_path` | `docs/specs/{feature}/spec.md` |
 | `diff_range` | the range resolved in step 3 (e.g. `main...HEAD`) |
 | `worktree_root` | absolute path to the worktree (or main, if not in one) |
+| `evidence_dir` | `docs/specs/{feature}/evidence`, relative to `worktree_root` (the agent leaves it out of every diff) |
 | `system_spec_path` | `{spec_dir}/SYSTEM-SPEC.md` (may not exist; agent handles missing) |
 | `rubric_path` | `${CLAUDE_PLUGIN_ROOT}/rubrics/comprehension.md` |
 | `output_path` | `docs/specs/{feature}/evidence/gate-2c-comprehension.yml` |
@@ -116,10 +137,11 @@ Read `gates.comprehension.threshold` (default 7.0). With no veto, an `overall`
 within 0.7 of it (6.3–7.7 at the default) cannot be settled by one run: a retest
 can land on the other side. This applies to near-passes and near-fails alike.
 
-First stamp `threshold:`, `result: unsettled`, and this record, so an interrupted
-run cannot resume past the gate:
+First stamp `threshold:`, `result: unsettled`, and these records, so an
+interrupted run cannot resume past the gate:
 
 ```yaml
+diff_sha: <the hash from step 3>
 borderline:
   state: unsettled          # then median_of_3 or human_review
   runs:                     # every run, in order
@@ -149,12 +171,15 @@ Then settle it in one of two ways.
 
 If a dispatch fails, move run 1's file back and leave it `unsettled`.
 
-*Or* ask a human to read the artifact and decide. Record `state: human_review` and
-`human_review: {reviewer, decision, reason}` (`decision` is `pass` or `fail`)
-beside `runs`. Never fill this in without a human's answer.
+*Or*, in an interactive session only, have a person decide. Ask with
+`AskUserQuestion`: name the artifact path, the single-run score and the
+threshold, and offer pass, fail, or score twice more. Ask for their reason. Record
+`state: human_review` and `human_review: {reviewer, decision, reason}`
+(`decision` is `pass` or `fail`) beside `runs`.
 
-In headless mode with neither available, leave `result: unsettled`, commit it, and
-stop with instructions.
+**No agent may fill this in without that answer, and headless runs may not use
+this route at all.** If a headless run cannot score twice more, leave
+`result: unsettled`, commit it, and stop with instructions.
 
 ### Stamp the result
 

@@ -458,13 +458,14 @@ threshold:                  # the scorer leaves this unset — stamped by the in
 per_dimension_minimum: {the minimum provided inline}
 result:                     # the scorer leaves this unset — stamped by the invoking skill (pass | fail | unsettled)
 
+diff_sha: {hash}            # added by the invoking skill when run 1 is borderline: ties run 1 to the diff it read
 borderline:                 # added by the invoking skill, only when run 1 was borderline
   state: unsettled | median_of_3 | human_review
   runs:                     # every run: one for unsettled/human_review, three for median_of_3
     - {run: 1, overall: {1 decimal}, dimensions: {all four}}
   median_run: {N}           # median_of_3 only; ties on the median overall go to the lowest run number
   human_review:             # human_review only
-    reviewer: "<who decided>"
+    reviewer: "<the person who decided, asked through AskUserQuestion>"
     decision: pass | fail
     reason: "<why>"
 

@@ -137,7 +137,7 @@ gates:
     result: pass | fail | missing | n/a
   comprehension:
     evidence_file: gate-2c-comprehension.yml  # or gate-2c-asbuilt.yml when gates.comprehension.mode: asbuilt
-    result: pass | fail | missing | n/a
+    result: pass | fail | unsettled | missing | n/a  # unsettled is not a pass: settle it first
   review:
     evidence_file: gate-3-review.yml
     result: pass | fail | missing

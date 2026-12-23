@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import type { MechanicalReport } from "../src/check";
-import { type AssembleOptions, assembleEvidence, computeOverall, isBorderline, roundHalfUp1 } from "../src/evidence";
+import { type AssembleOptions, artifactSha256, assembleEvidence, computeOverall, isBorderline, roundHalfUp1 } from "../src/evidence";
 import { type GraphManifest, saveManifest } from "../src/manifest";
+
+const DIFF_SHA = "a".repeat(40);
 
 const ASBUILT_ROOT = new URL("..", import.meta.url).pathname;
 
@@ -85,6 +87,7 @@ function baseOpts(dir: string, overrides: Partial<AssembleOptions> = {}): Assemb
     judgePath,
     specId: "SPEC-048",
     diffRange: "main...HEAD",
+    diffSha: DIFF_SHA,
     manifestPath,
     // The clean fixture scores 7.5: more than 0.7 clear of this bar, so one run settles it.
     threshold: 6.5,
@@ -136,6 +139,7 @@ describe("AC6: evidence assembler — invoker stamping and recomputable overall"
       "gate",
       "spec_id",
       "diff_range",
+      "diff_sha",
       "graph_manifest_hash",
       "mode",
       "mechanical",
@@ -476,7 +480,10 @@ describe("borderline scores", () => {
       ...overrides,
     });
   }
-  const review = (text: string) => writeYaml(makeTmpDir("asbuilt-review-"), "review.yml", text);
+  /** baseOpts always writes this same artifact text, so its hash is a constant. */
+  const ARTIFACT_SHA = artifactSha256(writeYaml(makeTmpDir("asbuilt-review-"), "a.yml", "comprehension_entries: []\n"));
+  const review = (text: string, sha: string | null = ARTIFACT_SHA) =>
+    writeYaml(makeTmpDir("asbuilt-review-"), "review.yml", sha === null ? text : `${text}artifact_sha256: ${sha}\n`);
   const blockingFlags = (evidence: Record<string, unknown>) => (evidence.flags as { blocking: string[] }).blocking;
 
   test("band is threshold +/- 0.7 inclusive: 6.3-7.7 at the default bar", () => {
@@ -586,6 +593,36 @@ describe("borderline scores", () => {
     expect(() => assembleEvidence(runs([flat(7), flat(7), flat(7)], [], { humanReviewPath }))).toThrow(/not both/);
   });
 
+  test("a human review is refused unless it names the artifact it judged", () => {
+    const text = "reviewer: R\ndecision: pass\nreason: x\n";
+    expect(() => assembleEvidence(runs([flat(7)], [], { humanReviewPath: review(text, null) }))).toThrow(/must have exactly/);
+    expect(() => assembleEvidence(runs([flat(7)], [], { humanReviewPath: review(text, "b".repeat(64)) }))).toThrow(/stale/);
+
+    const opts = runs([flat(7)], [], { humanReviewPath: review(text) });
+    expect(assembleEvidence(opts).result).toBe("pass");
+    writeFileSync(opts.artifactPath, "comprehension_entries: [{ac_id: AC1}]\n");
+    expect(() => assembleEvidence(opts)).toThrow(/stale/);
+  });
+
+  test("evidence records the diff and artifact hashes a resumed run compares", () => {
+    const { evidence } = assembleEvidence(runs([flat(7)]));
+    expect(evidence.diff_sha).toBe(DIFF_SHA);
+    expect((evidence.generator as { artifact_sha256: string }).artifact_sha256).toBe(ARTIFACT_SHA);
+    expect(() => assembleEvidence(runs([flat(7)], [], { diffSha: "<diff-hash>" }))).toThrow(/--diff-sha/);
+  });
+
+  test("one judge run cannot be counted twice under another spelling or a symlink", () => {
+    const opts = runs([flat(7), flat(7), flat(7)]);
+    const [second] = opts.judgeRerunPaths as [string, string];
+    const dotted = second.replace(/run-2/, "./run-2");
+    const link = second.replace(/run-2/, "link");
+    symlinkSync(second, link);
+    for (const alias of [dotted, link]) {
+      expect(() => assembleEvidence({ ...opts, judgeRerunPaths: [second, alias] })).toThrow(/duplicate/);
+    }
+    expect(() => assembleEvidence({ ...opts, judgeRerunPaths: [second, opts.judgePath.replace(/run-1/, "./run-1")] })).toThrow(/duplicate/);
+  });
+
   test("a threshold or minimum that is not a number is refused, not treated as no bar", () => {
     expect(() => assembleEvidence(runs([[8, 8, 1, 8]], [], { perDimensionMinimum: Number("null") }))).toThrow(/1 to 10/);
     expect(() => assembleEvidence(runs([flat(2)], [], { threshold: Number("x") }))).toThrow(/1 to 10/);
@@ -615,6 +652,7 @@ describe("CLI: bun src/evidence.ts", () => {
       "--judge", opts.judgePath,
       "--spec-id", opts.specId,
       "--diff-range", opts.diffRange,
+      "--diff-sha", opts.diffSha,
       "--threshold", "7",
       "--per-dimension-minimum", "5",
       "--generator-model", opts.generatorModel,
@@ -634,7 +672,7 @@ describe("CLI: bun src/evidence.ts", () => {
     expect(settled.result).toBe("pass");
     expect(settled.borderline.runs.map((r: { overall: number }) => r.overall)).toEqual([7.5, 7.5, 7.5]);
 
-    const reviewPath = writeYaml(dir, "review.yml", "reviewer: R\ndecision: fail\nreason: misleading AC1\n");
+    const reviewPath = writeYaml(dir, "review.yml", `reviewer: R\ndecision: fail\nreason: misleading AC1\nartifact_sha256: ${artifactSha256(opts.artifactPath)}\n`);
     expect(spawn([...args, "--human-review", reviewPath]).stdout.toString("utf8")).toContain("result=fail");
   });
 
@@ -655,6 +693,8 @@ describe("CLI: bun src/evidence.ts", () => {
       opts.specId,
       "--diff-range",
       opts.diffRange,
+      "--diff-sha",
+      opts.diffSha,
       "--manifest",
       manifestPath,
       "--threshold",
@@ -691,6 +731,8 @@ describe("CLI: bun src/evidence.ts", () => {
       opts.specId,
       "--diff-range",
       opts.diffRange,
+      "--diff-sha",
+      opts.diffSha,
       "--threshold",
       String(opts.threshold),
       "--per-dimension-minimum",
@@ -730,6 +772,8 @@ describe("CLI: bun src/evidence.ts", () => {
       opts.specId,
       "--diff-range",
       opts.diffRange,
+      "--diff-sha",
+      opts.diffSha,
       "--manifest",
       manifestPath,
       "--threshold",
@@ -766,6 +810,8 @@ describe("CLI: bun src/evidence.ts", () => {
       opts.specId,
       "--diff-range",
       opts.diffRange,
+      "--diff-sha",
+      opts.diffSha,
       "--manifest",
       manifestPath,
       "--threshold",

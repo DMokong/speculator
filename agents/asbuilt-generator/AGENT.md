@@ -32,6 +32,9 @@ You will be given, as part of your dispatch prompt:
    comprehension entry per.
 2. `diff_range` — the git diff range you must read cold (e.g. `main...HEAD`).
 3. `target_repo` — absolute path to the repo/worktree `diff_range` applies to.
+   With it comes `evidence_dir`, this spec's evidence folder relative to
+   `target_repo`. Always leave it out of the diff. If it is missing from your
+   dispatch and `diff_range` is not the empty `HEAD...HEAD`, say so and stop.
 4. `slice_json_path` — path to the graph slice JSON produced by
    `bun asbuilt/src/slice.ts` (Task 5). Its shape:
    ```json
@@ -113,11 +116,12 @@ there is no verbatim id universe to cite from. In this mode only:
 1. Read `spec_path`. Extract every acceptance criterion (AC1, AC2, ...) with
    its full verbatim text, and the out-of-scope section if present (items
    listed there are *expected* unexplained behaviors, not scope creep).
-2. Run `git -C {target_repo} diff {diff_range}` to read the full diff. If the
-   diff is empty, write an artifact with no `comprehension_entries` and a
+2. Run exactly this to read the diff:
+   `git -C {target_repo} diff {diff_range} -- . ':(exclude){evidence_dir}'`
+   If the diff is empty, write an artifact with no `comprehension_entries` and a
    single `unexplained_behaviors` note saying so — do not fabricate content.
-3. Run `git -C {target_repo} diff --name-only {diff_range}` for the changed
-   file list.
+3. Run exactly this for the changed file list:
+   `git -C {target_repo} diff --name-only {diff_range} -- . ':(exclude){evidence_dir}'`
 4. Read `slice_json_path`. Build a lookup of every valid symbol id from
    `neighborhood[].id` — this is the only set of ids you are allowed to cite.
 5. If `bundle_dir` exists, `Glob` it for bundles touching the changed files'

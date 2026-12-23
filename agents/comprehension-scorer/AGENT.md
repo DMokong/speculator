@@ -48,12 +48,15 @@ You will be told:
 1. `spec_path` — path to `spec.md`
 2. `diff_range` — the git diff range to read (e.g. `main...HEAD`)
 3. `worktree_root` — absolute path to the worktree (or main)
-4. `system_spec_path` — path to `SYSTEM-SPEC.md` (may not exist)
-5. `rubric_path` — path to `rubrics/comprehension.md`
-6. `output_path` — where to write the YAML artifact
-7. `weights` and `per_dimension_minimum` — values written inline by the
+4. `evidence_dir` — this spec's evidence folder, relative to `worktree_root`.
+   Always leave it out of the diff: it can hold another run's scores. If it is
+   missing from your dispatch, say so and stop
+5. `system_spec_path` — path to `SYSTEM-SPEC.md` (may not exist)
+6. `rubric_path` — path to `rubrics/comprehension.md`
+7. `output_path` — where to write the YAML artifact
+8. `weights` and `per_dimension_minimum` — values written inline by the
    invoking skill
-8. *(optional)* `previous_flags` — flags from a prior failed attempt, when
+9. *(optional)* `previous_flags` — flags from a prior failed attempt, when
    the dispatcher is re-running after an artifact-quality failure. When
    present, prioritize fixing each named issue.
 
@@ -61,7 +64,8 @@ You will NOT receive the project config path or any pass threshold — do not
 seek them out. A judge that reads the pass threshold before scoring invites
 score-attraction bias; the invoking skill stamps `threshold` and `result`
 after you finish. Do not read any existing `evidence/gate-2c-*` or
-`evidence/comprehension-run-*` file — write a fresh evaluation.
+`evidence/comprehension-run-*` file, on disk or through git history — write a
+fresh evaluation.
 
 ---
 
@@ -76,10 +80,11 @@ after you finish. Do not read any existing `evidence/gate-2c-*` or
    - Critical user journeys (if present)
    - Every acceptance criterion (AC1, AC2, ...) with its full text
    - Out-of-scope section (if present) — items here are *expected* unexplained behaviors, not scope creep
-2. Run `cd {worktree_root} && git diff {diff_range}` to capture the full diff.
+2. Run exactly this to capture the diff:
+   `git -C {worktree_root} diff {diff_range} -- . ':(exclude){evidence_dir}'`
    Save it for later inspection. If the diff is empty, see Edge cases.
-3. Run `cd {worktree_root} && git diff --name-only {diff_range}` to get the
-   list of changed files.
+3. Run exactly this to get the list of changed files:
+   `git -C {worktree_root} diff --name-only {diff_range} -- . ':(exclude){evidence_dir}'`
 4. Read `SYSTEM-SPEC.md` if it exists at `system_spec_path`. Extract the
    sections this spec's `amends` field claims to modify (for cross-referencing
    in Spec Fidelity scoring).

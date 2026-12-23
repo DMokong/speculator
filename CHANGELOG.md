@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 No threshold, spot-check or blinding rule is relaxed in this release.
 
-**Read this first: Sonnet 5.6 scores lower.** The agents use the `sonnet` alias, which now resolves to 5.6. On the same fixed specs, with the same production rubric, `claude-sonnet-5-6` at high effort scored 1.8-1.9 points below `claude-sonnet-4-6` (means 4.14 / 5.60 / 5.70, previously 5.98 / 7.46 / 7.62). Two of those three specs used to average above the 7.0 Gate 1 bar and now fall below it. The old run did not pin an effort level, so the model and effort shares of the shift are not separated. Thresholds are unchanged; do not compare scores across models.
+**Read this first: Sonnet 5.6 scores lower.** The agents use the `sonnet` alias, which now resolves to 5.6. On the same fixed specs, with the same production rubric, `claude-sonnet-5-6` at high effort scored 1.8-1.9 points below `claude-sonnet-4-6` (means 4.14 / 5.60 / 5.70, previously 5.98 / 7.46 / 7.62). Two of those three specs used to average above the 7.0 Gate 1 bar and now fall below it. Control runs put this on the model: Sonnet 4.6 run today still scores 5.26 / 7.52 / 7.68, Sonnet 5.6 at medium effort scores within 0.16 of high, and Opus 5.6 scores within 0.20 of Sonnet 5.6. See `benchmarks/results/test-retest-sigma-5-6-controls.md`. Thresholds are unchanged; do not compare scores across models.
 
 **Scorer noise re-measured** (`benchmarks/results/test-retest-sigma-sonnet-5-6.yml`; the 4.6 file is kept). Overall sigma is 0.152 / 0.187 / 0.255 / 0.217, previously 0.856 / 0.241 / 0.179 / no data. The fourth spec is byte-identical to the third. Full-auto (8.3) clears guided (7.0) by 5.1 sigmas on 5.6; on the 4.6 data it was 1.5. The 0.2 step between 8.3 and 8.5 is within noise, as it was before. No fixed spec scored near 8.3, so noise at that level is not measured.
 
@@ -17,6 +17,9 @@ No threshold, spot-check or blinding rule is relaxed in this release.
 **Gate 3 receives the Gate 2c evidence.** The code reviewer was promised it and never got it, and as-built evidence was ignored. Whichever file applies is now passed, as claims to verify.
 
 **Fixes**
+- The Gate 2c generator, judge and scorer leave the spec's evidence folder out of every diff they read. Committed evidence could show them an earlier run's scores and the threshold.
+- A resumed Gate 2c run settles the recorded borderline score. It starts over only when the diff or the artifact changed. An older in-band `pass` with no record counts as unsettled.
+- `evidence.ts` requires `--diff-sha`, and ties a human review to the artifact it was about.
 - Autonomy defaults are 8.5 / 8.3 everywhere. `sdlc-run`, `sdlc` and the README still used 8.0 / 7.8 when a config had no `run:` block, so such projects now need a higher score for Full Auto.
 - `asbuilt-gate` says plainly that with `mode: asbuilt` it is the live Gate 2c. It used to say it never affects it.
 - `asbuilt-gate` uses the configured `per_dimension_minimum`. It always used 5. `evidence.ts` refuses a threshold or minimum that is not a number; it used to treat one as no bar at all.

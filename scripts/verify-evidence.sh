@@ -200,7 +200,8 @@ def check_common(name, path, allow_na=False, na_note=""):
             ok(f"{name}: result: {result}{note}")
         elif result == "unsettled":
             fail(f"{name}: result is 'unsettled' — a borderline score still needs a "
-                 "median-of-3 or a human review (an override does not settle it)")
+                 "median-of-3 or a human review (an override does not settle it). "
+                 "Run /sdlc gate comprehension to settle it")
         else:
             j = override_justification(data)
             if j:
@@ -244,7 +245,8 @@ def check_borderline(name, data, spec_closed):
     if record is None:
         if result == "pass" and is_num(overall) and is_num(threshold) and in_band(overall, threshold):
             msg = (f"{name}: overall {overall} is within 0.7 of threshold {threshold} but no "
-                   "borderline record shows a median-of-3 or human review")
+                   "borderline record shows a median-of-3 or human review. Run "
+                   "/sdlc gate comprehension: it treats this score as unsettled and settles it")
             if spec_closed and not strict:
                 warn(msg + " — spec already closed; use --strict to fail on this")
             else:
@@ -466,7 +468,11 @@ try:
         gate4 = yaml.safe_load(fh)
 except (OSError, yaml.YAMLError):
     gate4 = None
-spec_closed = isinstance(gate4, dict) and str(gate4.get("result") or "").strip().lower() == "pass"
+# `pipeline_result` is the canonical key (rubrics/evidence-package.md); some
+# summaries record `result`. Any recorded value other than pass means not closed.
+gate4_results = [str(gate4[k] or "").strip().lower() for k in ("pipeline_result", "result")
+                 if k in gate4] if isinstance(gate4, dict) else []
+spec_closed = bool(gate4_results) and all(v == "pass" for v in gate4_results)
 gates_cfg = config.get("gates") if isinstance(config.get("gates"), dict) else {}
 if not os.path.isfile(config_path):
     skip(f"opt-in gate checks: {config_path} not found")

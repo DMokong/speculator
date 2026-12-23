@@ -20,7 +20,8 @@
 // file, and the graph manifest) and writes YAML — no model-vendor client,
 // no outbound network call of any kind.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, relative } from "node:path";
 import { parse, stringify } from "yaml";
 import type { MechanicalReport } from "./check";
@@ -52,6 +53,8 @@ export interface AssembleOptions {
   humanReviewPath?: string;
   specId: string;
   diffRange: string;
+  /** Hash of the audited diff, so a resumed run can tell whether the code changed since run 1. */
+  diffSha: string;
   manifestPath?: string;
   threshold: number;
   perDimensionMinimum: number;
@@ -258,16 +261,36 @@ interface HumanReview {
   reason: string;
 }
 
-/** Parses a human-review file: exactly `reviewer`, `decision` (pass|fail) and `reason`, all non-empty. */
-function parseHumanReview(path: string): HumanReview {
+/** Hash of the comprehension artifact, tying a human decision (and a resume) to the text it was about. */
+export function artifactSha256(path: string): string {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+/**
+ * Parses a human-review file: exactly `reviewer`, `decision` (pass|fail),
+ * `reason` and `artifact_sha256`, all non-empty. A review of any other
+ * artifact text is stale and refused.
+ */
+function parseHumanReview(path: string, artifactSha: string): HumanReview {
   const parsed: unknown = parse(readFileSync(path, "utf8"));
   if (!isPlainObject(parsed)) {
     throw new Error(`human review file at ${path} must parse to a YAML mapping`);
   }
-  const { reviewer, decision, reason, ...extra } = parsed;
+  const { reviewer, decision, reason, artifact_sha256, ...extra } = parsed;
   const filled = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
-  if (!filled(reviewer) || !filled(reason) || (decision !== "pass" && decision !== "fail") || Object.keys(extra).length > 0) {
-    throw new Error("human review file must have exactly: reviewer (text), decision (pass|fail), reason (text)");
+  if (
+    !filled(reviewer) ||
+    !filled(reason) ||
+    !filled(artifact_sha256) ||
+    (decision !== "pass" && decision !== "fail") ||
+    Object.keys(extra).length > 0
+  ) {
+    throw new Error(
+      "human review file must have exactly: reviewer (text), decision (pass|fail), reason (text), artifact_sha256 (text)",
+    );
+  }
+  if (artifact_sha256 !== artifactSha) {
+    throw new Error("human review is stale: its artifact_sha256 does not match the current artifact, so ask again");
   }
   return { reviewer, decision, reason };
 }
@@ -351,11 +374,16 @@ export function assembleEvidence(opts: AssembleOptions): {
       throw new Error(`${name} must be a number from 1 to 10 (got: ${value})`);
     }
   }
+  if (!/^[0-9a-f]{40,64}$/.test(opts.diffSha)) {
+    throw new Error(`--diff-sha must be a git object hash (got: ${JSON.stringify(opts.diffSha)})`);
+  }
+  const artifactSha = artifactSha256(opts.artifactPath);
   const rerunPaths = opts.judgeRerunPaths ?? [];
   if (rerunPaths.length !== 0 && rerunPaths.length !== 2) {
     throw new Error(`--judge-reruns takes exactly two judge files (got ${rerunPaths.length})`);
   }
-  if (new Set([opts.judgePath, ...rerunPaths]).size !== rerunPaths.length + 1) {
+  // Resolved, so ./j2.yml or a symlink cannot count one run twice.
+  if (new Set([opts.judgePath, ...rerunPaths].map((p) => realpathSync(p))).size !== rerunPaths.length + 1) {
     throw new Error("--judge-reruns must name judge files from separate dispatches (duplicate path)");
   }
   const judgeRuns = [opts.judgePath, ...rerunPaths].map(parseJudgeFile);
@@ -364,7 +392,7 @@ export function assembleEvidence(opts: AssembleOptions): {
     judgeRuns.length === 3
       ? combineJudgeRuns(judgeRuns, opts.perDimensionMinimum)
       : { judge: firstRun, medianRun: 1 };
-  const humanReview = opts.humanReviewPath === undefined ? undefined : parseHumanReview(opts.humanReviewPath);
+  const humanReview = opts.humanReviewPath === undefined ? undefined : parseHumanReview(opts.humanReviewPath, artifactSha);
   const graphUnavailable = opts.graphUnavailable === true;
 
   let mechanical: MechanicalReport | { skipped: true };
@@ -456,10 +484,11 @@ export function assembleEvidence(opts: AssembleOptions): {
     gate: "comprehension-asbuilt",
     spec_id: opts.specId,
     diff_range: opts.diffRange,
+    diff_sha: opts.diffSha,
     graph_manifest_hash: graphManifestHash,
     mode: "shadow",
     mechanical,
-    generator: { model: opts.generatorModel, artifact: generatorArtifact },
+    generator: { model: opts.generatorModel, artifact: generatorArtifact, artifact_sha256: artifactSha },
     judge: {
       model: opts.judgeModel,
       dispatch_record: "judge-dispatch.md",
@@ -485,7 +514,7 @@ export function assembleEvidence(opts: AssembleOptions): {
 }
 
 export const CLI_USAGE =
-  "bun asbuilt/src/evidence.ts --artifact <p> (--mechanical <p.json> | --graph-unavailable) --judge <p.yml> [--judge-reruns <p2.yml,p3.yml> | --human-review <p.yml>] --spec-id SPEC-NNN --diff-range <r> [--manifest <p>] --threshold <n> --per-dimension-minimum <n> --generator-model <s> --judge-model <s> --out <p>";
+  "bun asbuilt/src/evidence.ts --artifact <p> (--mechanical <p.json> | --graph-unavailable) --judge <p.yml> [--judge-reruns <p2.yml,p3.yml> | --human-review <p.yml>] --spec-id SPEC-NNN --diff-range <r> --diff-sha <sha> [--manifest <p>] --threshold <n> --per-dimension-minimum <n> --generator-model <s> --judge-model <s> --out <p>";
 
 // CLI entry guard — no module-level side effects (importing this file for
 // tests must never trigger a CLI run; see claw-8cjf.2 / extract.ts).
@@ -498,6 +527,7 @@ if (import.meta.main) {
   const humanReviewPath = argValue("--human-review");
   const specId = argValue("--spec-id");
   const diffRange = argValue("--diff-range");
+  const diffSha = argValue("--diff-sha");
   const manifestPath = argValue("--manifest");
   const thresholdRaw = argValue("--threshold");
   const perDimensionMinimumRaw = argValue("--per-dimension-minimum");
@@ -510,6 +540,7 @@ if (import.meta.main) {
     !judgePath ||
     !specId ||
     !diffRange ||
+    !diffSha ||
     !thresholdRaw ||
     !perDimensionMinimumRaw ||
     !generatorModel ||
@@ -528,6 +559,7 @@ if (import.meta.main) {
     judgePath,
     specId,
     diffRange,
+    diffSha,
     threshold: Number(thresholdRaw),
     perDimensionMinimum: Number(perDimensionMinimumRaw),
     generatorModel,

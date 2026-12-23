@@ -59,7 +59,7 @@ skill isn't necessarily running from inside the plugin's own directory.
 - Verify: `bun asbuilt/src/verify.ts --target <repo>`
 - Slice: `bun asbuilt/src/slice.ts --target <repo> --manifest <path> --diff-range <range>`
 - Check: `bun asbuilt/src/check.ts --manifest <p> --artifact <p> --target <repo> --diff-range <r> [--exclude <json>]`
-- Evidence: `bun asbuilt/src/evidence.ts --artifact <p> (--mechanical <p.json> | --graph-unavailable) --judge <p.yml> [--judge-reruns <p2.yml,p3.yml> | --human-review <p.yml>] --spec-id SPEC-NNN --diff-range <r> [--manifest <p>] --threshold <n> --per-dimension-minimum <n> --generator-model <s> --judge-model <s> --out <p>` — degraded path replaces `--mechanical <p.json>` with `--graph-unavailable` (then `--manifest` is ignored, hash recorded null).
+- Evidence: `bun asbuilt/src/evidence.ts --artifact <p> (--mechanical <p.json> | --graph-unavailable) --judge <p.yml> [--judge-reruns <p2.yml,p3.yml> | --human-review <p.yml>] --spec-id SPEC-NNN --diff-range <r> --diff-sha <sha> [--manifest <p>] --threshold <n> --per-dimension-minimum <n> --generator-model <s> --judge-model <s> --out <p>` — degraded path replaces `--mechanical <p.json>` with `--graph-unavailable` (then `--manifest` is ignored, hash recorded null).
 - Fold: `bun asbuilt/src/fold.ts --evidence <gate-2c-asbuilt.yml> --target <repo> --spec-id SPEC-NNN [--provenance fully-audited|accuracy-audited] [--date YYYY-MM-DD] [--allow-unchecked]`
 - Refresh: `bun asbuilt/src/refresh.ts --target <repo> [--date YYYY-MM-DD]`
 - Graphify-check: `bun asbuilt/src/graphify-check.ts --target <repo> [--graphify-bin <path>] [--html]`
@@ -71,11 +71,41 @@ prefix, evidence-directory targets) for this gate specifically.
 
 ---
 
+## Before Step 1 — Resume an unsettled score
+
+Do this first, before anything is extracted or regenerated. A borderline score
+that is already recorded must be settled, not replaced: starting again would let
+repeated runs re-roll it.
+
+1. Resolve `<repo>`, `diff_range`, and `<evidence_dir>` (this spec's evidence
+   folder, relative to `<repo>`). Compute the diff hash:
+
+   ```
+   git -C <repo> diff <diff_range> -- . ':(exclude)<evidence_dir>' | git hash-object --stdin
+   ```
+
+2. Read `evidence/gate-2c-asbuilt.yml`. If it is missing on disk but committed
+   with `result: unsettled`, an earlier settling run was interrupted: restore it,
+   `evidence/asbuilt-artifact.yml` and `evidence/asbuilt-judge.yml` from `HEAD`.
+3. The score is unsettled if `result: unsettled`, **or** if `result: pass` with
+   `overall` within 0.7 of `threshold` and no `borderline:` record (evidence
+   from before v2.22.0). Otherwise continue with Step 1.
+4. If the recorded `diff_sha` equals the hash from (1) **and**
+   `generator.artifact_sha256` equals `shasum -a 256 evidence/asbuilt-artifact.yml`,
+   nothing has changed. Skip Steps 1–5 and go to "Borderline scores" in Step 6
+   with that artifact and that judge run as run 1. Reuse the model IDs recorded
+   in the evidence.
+5. If either differs or is not recorded, the score belongs to other code or
+   another artifact. Say so, and start over at Step 1.
+
 ## Step 1 — Resolve context and extract the graph manifest
 
 Resolve: the spec's `spec_path`, its `diff_range` (e.g. `main...HEAD`),
 `<repo>` (the target repo/worktree), the spec's `spec_id` (e.g. `SPEC-048`),
-and the evidence directory.
+the evidence directory, and `<evidence_dir>` with the diff hash from the section
+above. (If the evidence directory is outside `<repo>`, it cannot appear in the
+diff: use the folder name `evidence` for `<evidence_dir>`, which excludes
+nothing.)
 
 Extract the graph manifest at the diff range's new side (the ref/worktree
 state the range diffs *to* — manifest line numbers must match that side):
@@ -165,7 +195,8 @@ you don't hand it contaminated context on this side). Give it exactly:
 
 - `spec_path`
 - `diff_range`
-- `target_repo` (`<repo>`)
+- `target_repo` (`<repo>`) and `evidence_dir` (`<evidence_dir>`, which the agent
+  leaves out of every diff it reads)
 - `slice_json_path` (`evidence/asbuilt-slice.json`)
 - `bundle_dir` (the OKF skeleton bundle directory from Task 3, if one exists
   for this repo)
@@ -213,7 +244,7 @@ directly to Step 6 with this skill-authored file as `--judge`.
 ## Step 5 — Compose and dispatch the judge, verbatim audit trail first
 
 Compose the judge dispatch prompt: the input paths (`artifact_path`,
-`spec_path`, `diff_range`, `target_repo`, `mechanical_report_path` =
+`spec_path`, `diff_range`, `target_repo`, `evidence_dir`, `mechanical_report_path` =
 `evidence/asbuilt-mechanical.json`) plus the rubric band summaries — nothing
 else. **Before dispatching, save it verbatim to `evidence/judge-dispatch.md`**
 — save it verbatim, exactly as composed, with nothing added or removed after
@@ -223,11 +254,10 @@ verbatim first; dispatch second — never the other order, so the audit record
 can never drift from what the judge actually saw.
 
 **Clear earlier scores out of the folder the judge reads.** Delete any
-`evidence/gate-2c-asbuilt.yml` and `evidence/asbuilt-judge*.yml` left by an
-earlier attempt: they hold a stamped threshold, a result, or another judge's
-scores. (Exception: a file with `result: unsettled` for this same artifact and
-diff is not a new attempt. Do not start over; go to "Borderline scores" in
-Step 6 and settle it.)
+`evidence/gate-2c-asbuilt.yml`, `evidence/asbuilt-judge*.yml` and
+`evidence/asbuilt-human-review.yml` left by an earlier attempt: they hold a
+stamped threshold, a result, another judge's scores, or a decision about another
+artifact. (An unsettled score never reaches this step: see "Before Step 1".)
 
 Then dispatch **asbuilt-judge** (`speculator:asbuilt-judge:asbuilt-judge`)
 (fresh dispatch, same discipline as the generator). Its output →
@@ -255,6 +285,7 @@ bun ${CLAUDE_PLUGIN_ROOT}/asbuilt/src/evidence.ts \
   --judge evidence/asbuilt-judge.yml \
   --spec-id <spec_id> \
   --diff-range <diff_range> \
+  --diff-sha <diff-hash> \
   --manifest <manifest-path> \
   --threshold <threshold-from-config> \
   --per-dimension-minimum <minimum-from-config> \
@@ -275,6 +306,7 @@ bun ${CLAUDE_PLUGIN_ROOT}/asbuilt/src/evidence.ts \
   --judge evidence/asbuilt-judge.yml \
   --spec-id <spec_id> \
   --diff-range <diff_range> \
+  --diff-sha <diff-hash> \
   --threshold <threshold-from-config> \
   --per-dimension-minimum <minimum-from-config> \
   --generator-model <generator-model-id> \
@@ -324,15 +356,27 @@ the bar. The gate stays closed until you settle it in one of two ways.
 If a dispatch fails, move run 1's file back, re-run the Step 6 command to restore
 the `unsettled` record, and report the gate as not settled.
 
-*Or* ask the user to read the artifact and decide. Write their answer to
-`evidence/asbuilt-human-review.yml` with exactly `reviewer`, `decision` (`pass`
-or `fail`) and `reason`, and re-run the same command with
-`--human-review evidence/asbuilt-human-review.yml` added. The decision becomes
-the result in both directions and is recorded under `borderline.human_review`.
-Never write this file yourself without a human's answer.
+*Or*, in an interactive session only, have a person decide. Ask with
+`AskUserQuestion`: name the artifact path, the single-run score and the
+threshold, and offer pass, fail, or judge twice more. Ask for their reason. Write
+their answer to `evidence/asbuilt-human-review.yml` with exactly these keys, and
+re-run the same command with
+`--human-review evidence/asbuilt-human-review.yml` added:
 
-In headless mode with neither available, leave `result: unsettled`, commit it, and
-stop with instructions.
+```yaml
+reviewer: <the person who answered>
+decision: pass | fail
+reason: <their reason>
+artifact_sha256: <shasum -a 256 of evidence/asbuilt-artifact.yml>
+```
+
+The decision becomes the result in both directions and is recorded under
+`borderline.human_review`. The assembler refuses a review of any other artifact
+text; ask again rather than editing the hash.
+
+**No agent may write a human review without that answer, and headless runs may
+not use this route at all.** If a headless run cannot judge twice more, leave
+`result: unsettled`, commit it, and stop with instructions.
 
 ## Step 7 — What this skill writes
 

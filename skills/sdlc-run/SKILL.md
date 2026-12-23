@@ -75,14 +75,14 @@ After resolving the spec, determine where the pipeline left off by checking evid
 | 3a | Gate 2 exists, gate 2b active for this spec (`gates.eval-quality.enabled: true` + `risk_levels` match), no `evidence/gate-2b-eval-quality.yml` | Phase 3a: Eval Quality (Gate 2b) |
 | 3a-retry | `evidence/gate-2b-eval-quality.yml` exists but `result` is not `pass` | Phase 3a: Eval Quality (Gate 2b) |
 | 3b | Gate 2b satisfied (or not active), gate 2c active for this spec (`gates.comprehension.enabled: true` + `risk_levels` match), no `evidence/gate-2c-comprehension.yml` (or `evidence/gate-2c-asbuilt.yml` when `mode: asbuilt`) | Phase 3b: Comprehension (Gate 2c) |
-| 3b-retry | `evidence/gate-2c-comprehension.yml` (or `evidence/gate-2c-asbuilt.yml` when `mode: asbuilt`) exists but `result` is not `pass` (e.g. `fail`, or `unsettled` for a borderline score awaiting a median-of-3 or human review) | Phase 3b: Comprehension (Gate 2c) |
+| 3b-retry | `evidence/gate-2c-comprehension.yml` (or `evidence/gate-2c-asbuilt.yml` when `mode: asbuilt`) exists but does not satisfy Gate 2c: `result` is `fail` or `unsettled`, or is `pass` with an in-band `overall` and no `borderline:` record | Phase 3b: Comprehension (Gate 2c) |
 | 4 | Gate 2 exists (and 2b/2c each satisfied if active for this spec), no `evidence/gate-3-review.yml` | Phase 4: Review |
 | 5 | Gate 3 exists, no `evidence/gate-4-summary.yml` | Phase 5: Close |
 | 6 | All required gates exist | Pipeline complete — nothing to do |
 
 "Gate 2a satisfied" means: the gate is **not active for this spec** — `gates.eval-intent.enabled` false/absent in sdlc.local.md, OR the block's `risk_levels:` allowlist excludes the spec's effective risk_level (frontmatter `risk_level`, default `medium`; out-of-enum ⇒ fail-safe active — see `lib/gates.md` "Risk-level binding") — OR `evidence/gate-2a-eval-intent.yml` exists with `result: pass` or `result: override-pass`.
 
-"Gate 2b satisfied" and "Gate 2c satisfied" follow the same pattern: the gate is not active for this spec (`enabled` false/absent, or risk-bound-out by `risk_levels`), OR its evidence file exists with `result: pass` (2b and 2c have no `override-pass`).
+"Gate 2b satisfied" and "Gate 2c satisfied" follow the same pattern: the gate is not active for this spec (`enabled` false/absent, or risk-bound-out by `risk_levels`), OR its evidence file exists with `result: pass` (2b and 2c have no `override-pass`). For 2c, a `pass` whose `overall` is within 0.7 of its `threshold` counts only with a `borderline:` record; without one it is unsettled, and Phase 3b settles it (see `lib/gates.md` "Borderline scores").
 
 Announce which phase will start:
 ```

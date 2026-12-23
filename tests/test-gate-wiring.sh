@@ -252,6 +252,14 @@ done
 for f in "$SDLC_RUN" "$ROOT/skills/sdlc-status/SKILL.md" "$PHASE_REVIEW" "$GATE_CHECK" "$PHASE_COMPREHENSION" "$ASBUILT_GATE_SKILL" "$ROOT/scripts/verify-evidence.sh" "$ROOT/rubrics/comprehension.md"; do
   check "handles result: unsettled (${f#"$ROOT"/})" "grep -q 'unsettled' '$f'"
 done
+check "asbuilt-gate checks for an unsettled score before Step 1" "[ \$(grep -n '^## Before Step 1' '$ASBUILT_GATE_SKILL' | cut -d: -f1) -lt \$(grep -n '^## Step 1 ' '$ASBUILT_GATE_SKILL' | cut -d: -f1) ]"
+for f in "$ASBUILT_GATE_SKILL" "$PHASE_COMPREHENSION"; do
+  check "passes evidence_dir and compares diff_sha (${f#"$ROOT"/})" "grep -qF 'evidence_dir' '$f' && grep -qF 'diff_sha' '$f' && grep -qF \"':(exclude)<evidence_dir>'\" '$f'"
+  check "human review needs AskUserQuestion and is barred headless (${f#"$ROOT"/})" "grep -qF 'AskUserQuestion' '$f' && grep -qF 'headless runs may' '$f'"
+done
+for f in "$SDLC_RUN" "$PHASE_REVIEW" "$PHASE_COMPREHENSION" "$ASBUILT_GATE_SKILL" "$ROOT/skills/sdlc-status/SKILL.md" "$ROOT/lib/gates.md"; do
+  check "in-band pass without a record is not a pass (${f#"$ROOT"/})" "tr '\n' ' ' < '$f' | grep -qE 'no \`borderline:\` *record|with a \`borderline:\` record'"
+done
 check "asbuilt-gate states the live case" "grep -qF 'this IS the live Gate 2c' '$ASBUILT_GATE_SKILL'"
 check "asbuilt-gate stamps resolved model IDs" "! grep -qE -- '--(judge|generator)-model claude-sonnet( |\$)' '$ASBUILT_GATE_SKILL'"
 

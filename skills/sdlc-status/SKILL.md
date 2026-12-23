@@ -66,7 +66,7 @@ Active worktrees: memory-phase-1-5, add-user-auth
 Use these indicators:
 - PASS — evidence exists, result is pass (for Gate 2a, `override-pass` also counts as PASS)
 - FAIL — evidence exists, result is fail
-- UNSETTLED — Gate 2c evidence exists with `result: unsettled`: a borderline score awaiting a median-of-3 or human review. Not a pass; treat it as the first pending gate and suggest `/sdlc gate comprehension`
+- UNSETTLED — Gate 2c evidence exists with `result: unsettled`, or with `result: pass`, an `overall` within 0.7 of its `threshold` and no `borderline:` record: a borderline score awaiting a median-of-3 or human review. Not a pass; treat it as the first pending gate and suggest `/sdlc gate comprehension`
 - PENDING — no evidence yet
 - SKIPPED — gate not required in project config (also used for opt-in gates with `enabled: false`)
 - SKIPPED (risk) — opt-in gate enabled but risk-bound-out for this spec: the block's `risk_levels` allowlist excludes the spec's effective risk_level (out-of-enum risk_level values are fail-safe: treat the gate as active and render PENDING, noting the unrecognized value)

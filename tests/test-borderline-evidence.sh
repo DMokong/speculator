@@ -67,9 +67,14 @@ for mode in legacy asbuilt; do
 
   new_spec $mode; card 7.5 8/7/7/8 pass > "$EV/$file"
   expect "borderline pass with no record fails" 1 "no borderline record"
-  printf 'result: pass\n' > "$EV/gate-4-summary.yml"
-  expect "same in a closed spec warns" 0 "WARN .*no borderline record"
-  expect "same in a closed spec fails with --strict" 1 "no borderline record" --strict
+  expect "the message says how to fix it" 1 "Run /sdlc gate comprehension"
+  for key in pipeline_result result; do
+    printf '%s: pass\n' "$key" > "$EV/gate-4-summary.yml"
+    expect "same in a closed spec ($key: pass) warns" 0 "WARN .*no borderline record"
+    expect "same in a closed spec ($key: pass) fails with --strict" 1 "no borderline record" --strict
+    printf '%s: fail\n' "$key" > "$EV/gate-4-summary.yml"
+    expect "a failed Gate 4 ($key: fail) is not a closed spec" 1 "❌ .*no borderline record"
+  done
 
   new_spec $mode; { card 7.0 7/7/7/7 pass; printf 'borderline:\n  state: median_of_3\n  median_run: 1\n  runs:\n'; run 1 7.0 7/7/7/7; run 2 6.6 6/7/7/6; run 3 8.0 8/8/8/8; } > "$EV/$file"
   expect "median-of-3 pass is accepted" 0 "settled by median-of-3"
@@ -109,15 +114,55 @@ echo "=== end to end: evidence.ts output through the verifier ==="
 new_spec asbuilt
 printf 'comprehension_entries: []\n' > "$EV/asbuilt-artifact.yml"
 for n in 1 2 3; do printf 'dimensions: {ac_coverage: 7, accuracy: 7, spec_fidelity: 7, scope_containment: 7}\n' > "$EV/j$n.yml"; done
-printf 'reviewer: R\ndecision: pass\nreason: read the diff\n' > "$EV/review.yml"
+printf 'reviewer: R\ndecision: pass\nreason: read the diff\nartifact_sha256: %s\n' \
+  "$(shasum -a 256 "$EV/asbuilt-artifact.yml" | cut -d' ' -f1)" > "$EV/review.yml"
 assemble() {
   bun "$ROOT/asbuilt/src/evidence.ts" --artifact "$EV/asbuilt-artifact.yml" --graph-unavailable --judge "$EV/j1.yml" "$@" \
-    --spec-id SPEC-FX --diff-range a...b --threshold 7 --per-dimension-minimum 5 \
+    --spec-id SPEC-FX --diff-range a...b --diff-sha "$(printf x | git hash-object --stdin)" --threshold 7 --per-dimension-minimum 5 \
     --generator-model g --judge-model j --out "$EV/gate-2c-asbuilt.yml" > /dev/null
 }
 assemble; expect "single borderline run" 1 "result is 'unsettled'"
 assemble --judge-reruns "$EV/j2.yml,$EV/j3.yml"; expect "after median-of-3" 0 "settled by median-of-3"
 assemble --human-review "$EV/review.yml"; expect "after human review" 0 "settled by human review"
+
+echo "=== headless-then-resume: committed scores stay out of the judges' diff ==="
+# Runs the diff commands exactly as written in the agent files, in a scratch
+# repo whose branch has committed an unsettled score.
+R="$TMPROOT/repo"; E=docs/specs/fx/evidence
+g() { git -C "$R" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+check() { # <desc> <command...>
+  local desc="$1"; shift
+  if "$@"; then PASSED=$((PASSED+1)); printf '  PASS: %s\n' "$desc"; else FAILED=$((FAILED+1)); printf '  FAIL: %s\n' "$desc"; fi
+}
+mkdir -p "$R/$E" "$R/src/evidence"; git init -q -b main "$R"
+echo base > "$R/README"; g add -A; g commit -qm base; g checkout -qb feature
+echo 'export const LIVE = 1;' > "$R/src/live.ts"; echo 'export const KEEP = 1;' > "$R/src/evidence/keep.ts"
+g add -A; g commit -qm code
+hash_diff() { git -C "$R" diff main...HEAD -- . ":(exclude)$E" | git hash-object --stdin; }
+BEFORE="$(hash_diff)"
+{ card 7.1 7/7/7/8 unsettled; printf 'borderline:\n  state: unsettled\n'; } | tee "$R/$E/gate-2c-asbuilt.yml" > "$R/$E/gate-2c-comprehension.yml"
+printf 'dimensions: {ac_coverage: 7}\n' > "$R/$E/asbuilt-judge.yml"; g add -A; g commit -qm evidence
+leaky="$(git -C "$R" diff main...HEAD)"
+check "control: a plain diff does show the threshold" grep -q 'threshold: 7.0' <<< "$leaky"
+for agent in comprehension-scorer asbuilt-generator asbuilt-judge; do
+  file="$ROOT/agents/$agent/AGENT.md"
+  check "[$agent] has no diff command without the exclusion" \
+    test -z "$(grep -nE 'git .*diff .*\{diff_range\}' "$file" | grep -vF "-- . ':(exclude){evidence_dir}'")"
+  commands="$(grep -oE "git -C \{[a-z_]+\} diff [^\`]*" "$file")"
+  check "[$agent] documents a diff command" test -n "$commands"
+  while IFS= read -r cmd; do
+    cmd="${cmd//\{worktree_root\}/$R}"; cmd="${cmd//\{target_repo\}/$R}"
+    cmd="${cmd//\{diff_range\}/main...HEAD}"; cmd="${cmd//\{evidence_dir\}/$E}"
+    seen="$(eval "$cmd")"
+    check "[$agent] sees the code, including a source folder named evidence" \
+      test "$(grep -cE 'src/live.ts|src/evidence/keep.ts' <<< "$seen")" -ge 2
+    check "[$agent] sees no score, threshold or evidence file" \
+      test -z "$(grep -E 'threshold|unsettled|overall|dimensions|docs/specs/fx' <<< "$seen")"
+  done <<< "$commands"
+done
+check "committing evidence does not change the diff hash" test "$(hash_diff)" = "$BEFORE"
+echo 'export const LIVE = 2;' > "$R/src/live.ts"; g commit -qam change
+check "changing code does change the diff hash" test "$(hash_diff)" != "$BEFORE"
 
 echo ""
 echo "=== Results ==="
