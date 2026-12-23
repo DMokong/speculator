@@ -231,6 +231,9 @@ mechanical span check entirely, which is a weaker artifact, not a safer one.
 
 ## Rules
 
+- **Report your model.** End your reply (not the artifact) with one line,
+  `model: <exact model ID>`, taken from your environment information, or
+  `model: unknown` if it is not stated there. The invoker records it.
 - **Cold-read is non-negotiable.** No implementer reasoning, no prior gate
   evidence, no existing legacy comprehension artifact. Read spec, diff, and
   slice only.

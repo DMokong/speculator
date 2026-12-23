@@ -18,8 +18,8 @@ Before following Steps 1-6 below, read `gates.comprehension.mode` from
 `.claude/sdlc.local.md` (default `legacy` — no behavior change for existing
 configs). When `gates.comprehension.mode: asbuilt` is configured, dispatch
 per `${CLAUDE_PLUGIN_ROOT}/skills/asbuilt-gate/SKILL.md` instead — the
-invoking skill reads the threshold and stamps `result` itself (see that
-skill's Step 6); the evidence file is `evidence/gate-2c-asbuilt.yml` and
+invoking skill reads the threshold and stamps `result` itself, and re-judges
+borderline scores (see that skill's Step 6); the evidence file is `evidence/gate-2c-asbuilt.yml` and
 satisfies Gate 2c when `result: pass`. When `mode` is absent or `legacy`,
 continue with Steps 1-6 below unchanged.
 
@@ -29,8 +29,9 @@ If `evidence/gate-2c-comprehension.yml` already exists with `result: pass`, skip
 this phase and proceed to Gate 3. The artifact persists across pipeline runs and
 should not be regenerated unless the diff has changed.
 
-If the file exists with `result: fail`, treat this run as a re-attempt — proceed
-to dispatch.
+If the file exists with `result: fail`, treat this run as a re-attempt: read the
+`flags` block if you will pass it as feedback, then delete the file before
+dispatching. Its stamped `threshold` and `result` would unblind the scorer.
 
 ## 2. Verify preconditions
 
@@ -62,8 +63,7 @@ re-runs `git diff` itself, so the call stays reproducible.
 
 ## 4. Dispatch the comprehension-scorer agent
 
-Invoke the agent at `${CLAUDE_PLUGIN_ROOT}/agents/comprehension-scorer/AGENT.md`
-with these inputs:
+Dispatch the `speculator:comprehension-scorer:comprehension-scorer` agent with these inputs:
 
 | Input | Value |
 |---|---|
@@ -73,7 +73,11 @@ with these inputs:
 | `system_spec_path` | `{spec_dir}/SYSTEM-SPEC.md` (may not exist; agent handles missing) |
 | `rubric_path` | `${CLAUDE_PLUGIN_ROOT}/rubrics/comprehension.md` |
 | `output_path` | `docs/specs/{feature}/evidence/gate-2c-comprehension.yml` |
-| `config_path` | `.claude/sdlc.local.md` (for threshold + per-dim minimum) |
+| `weights` | written inline: `gates.comprehension.weights` from the config if defined, otherwise the rubric's Default Weights |
+| `per_dimension_minimum` | written inline: `gates.comprehension.per_dimension_minimum`, default 5 |
+
+**Do NOT pass the config path or the threshold.** A judge that reads the pass
+threshold before scoring invites score-attraction bias.
 
 The agent generates the comprehension artifact (Phase A) and scores it
 (Phase B) in a single dispatch — see the agent's `AGENT.md` for the internal
@@ -92,13 +96,39 @@ without inheriting the implementer's chain of thought. From interactive
 
 ## 5. Handle the result
 
-After the agent writes `gate-2c-comprehension.yml`, read it and route based on
-`result` and which (if any) dimension is below the per-dimension minimum.
+### Settle a borderline score first (median-of-3)
+
+Read `gates.comprehension.threshold` (default 7.0). If the artifact's `overall`
+is within 0.7 of it (6.3–7.7 at the default), one run cannot settle the gate:
+a retest can land on the other side. This applies to near-passes and near-fails
+alike. Before stamping anything:
+
+1. Move the artifact to `evidence/comprehension-run-1.yml`.
+2. Dispatch the scorer twice more, in parallel, with the same prompt and only
+   `output_path` changed: `evidence/comprehension-run-2.yml` and
+   `evidence/comprehension-run-3.yml`. Do not tell the scorers why.
+3. Copy the run with the median `overall` to `gate-2c-comprehension.yml`. Copy
+   every flag from the other two runs into the matching list, prefixed
+   `run N: ` — defects found by only one run are still defects.
+4. Add `borderline: {run_overalls: [a, b, c], median_run: N}` to that file.
+
+If two more dispatches are not possible, or the user prefers it, a human may
+decide instead. Record `borderline: {human_review: {reviewer, decision, reason}}`.
+A human `fail` is stamped `fail`. A human pass over a failing score uses the
+evidence file's normal `override:` block. Never stamp a borderline
+single run without one of these two.
+
+### Stamp the result
+
+This skill — not the scorer — writes `threshold:` and `result:` into
+`gate-2c-comprehension.yml`: `pass` only if `overall` >= threshold AND every
+dimension >= the minimum AND `flags.blocking` is empty; otherwise `fail`. Then
+route on `result` and on which (if any) dimension is below the minimum.
 
 ### `result: pass`
 
-Proceed to Gate 3. Gate 3's `code-reviewer` agent reads
-`gate-2c-comprehension.yml` as preamble before running the 6-point checklist.
+Proceed to Gate 3. `references/phase-review.md` passes this evidence to the
+code reviewer as claims to verify.
 
 ### `result: fail`
 
@@ -129,7 +159,8 @@ artifact's `flags` block as additional context. The agent's instructions
 include a "previous-attempt feedback" branch that consumes this and targets
 the named issues.
 
-Maximum re-dispatches per pipeline run: **1**. Avoid loops; if one re-dispatch
+Maximum feedback re-dispatches per pipeline run: **1** (the two borderline
+repeats above are measurements, not retries, and do not count). Avoid loops; if one re-dispatch
 doesn't get the artifact above threshold, escalate.
 
 ## 6. Commit
@@ -152,19 +183,19 @@ stopped.
 
 ## Downstream effect: Gate 3 consumes the artifact
 
-When Gate 2c passes, Gate 3's `code-reviewer` agent reads
-`gate-2c-comprehension.yml` before evaluating the 6-point checklist. The
-reviewer enters with:
+When Gate 2c passes, the Gate 3 dispatch hands the evidence to the
+code reviewer, who reads it before evaluating the 6-point checklist. The
+reviewer enters with these leads, each a claim to verify:
 
 - A per-AC map of where the implementing code lives (no need to grep blind)
 - A list of unexplained behaviors and their classifications (scope-creep
   signals already surfaced)
-- The Spec Fidelity finding (already verified that intent matches)
+- The Spec Fidelity finding (one scorer's reading of whether intent matches)
 
 This makes Gate 3 faster (less re-derivation) and richer (Gate 3 can spend
 its budget on code-quality concerns rather than re-asking "what does this
-code do"). The Gate 3 skill (`skills/gate-check/SKILL.md`) handles the
-preamble read; this phase reference does not need to do it.
+code do"). `references/phase-review.md` (pipeline) and
+`skills/gate-check/SKILL.md` (standalone Gate 3) do the hand-off.
 
 ---
 

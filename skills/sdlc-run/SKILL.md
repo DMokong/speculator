@@ -17,7 +17,7 @@ You are the autonomous orchestrator for the Speculator pipeline. You chain every
 
 > **Self-improvement is built into every pipeline run, not just a fallback for weak specs.**
 >
-> The self-improvement trigger (configurable, default **8.0**) is intentionally set **higher** than the Full Auto threshold (default **7.8**). A spec scoring 7.9 could run autonomously, but engaging with scorer feedback first makes it better. Only specs scoring >= 8.0 on first pass skip self-improvement entirely. This philosophy treats quality refinement as a **practice**, not a penalty.
+> The self-improvement trigger (configurable, default **8.5**) is intentionally set **higher** than the Full Auto threshold (default **8.3**). A spec scoring 8.4 could run autonomously, but engaging with scorer feedback first makes it better. Only specs scoring >= 8.5 on first pass skip self-improvement entirely. This philosophy treats quality refinement as a **practice**, not a penalty.
 
 ---
 
@@ -105,17 +105,17 @@ HARD GATES (any one triggers forced Guided Autopilot):
   └─ scorer flagged risk_mismatch                          → Guided
 
 SCORE-BASED (only if no hard gates triggered):
-  ┌─ overall >= self_improvement_trigger (8.0)
+  ┌─ overall >= self_improvement_trigger (8.5)
   │    → Full Auto (skip self-improvement — spec is strong enough)
   │
   └─ overall < self_improvement_trigger
        → Enter self-improvement loop (max max_spec_retries attempts)
-         ┌─ After improvement, overall >= full_auto_threshold (7.8) → Full Auto
+         ┌─ After improvement, overall >= full_auto_threshold (8.3) → Full Auto
          ├─ Retries exhausted, overall >= guided_threshold (7.0)    → Guided Autopilot
          └─ Retries exhausted, overall < guided_threshold (7.0)     → Stop
 ```
 
-> **Design note:** The self-improvement trigger (8.0) is intentionally higher than the Full Auto threshold (7.8). Self-improvement is a built-in practice, not just a fallback. Only 8.0+ specs skip it. A spec can score 7.9, go through one improvement cycle, land at 8.1, and proceed as Full Auto — stronger for having engaged with the feedback.
+> **Design note:** The self-improvement trigger (8.5) is intentionally higher than the Full Auto threshold (8.3). Self-improvement is a built-in practice, not just a fallback. Only 8.5+ specs skip it. A spec can score 8.2, go through one improvement cycle, land at 8.4, and proceed as Full Auto — stronger for having engaged with the feedback.
 
 ### Self-Improvement Loop
 
@@ -168,7 +168,7 @@ Run only when the gate is active for this spec: `gates.comprehension.enabled: tr
 Follow the steps in `${CLAUDE_PLUGIN_ROOT}/skills/sdlc-run/references/phase-comprehension.md`.
 
 ### Phase 4: Code Review (Gate 3)
-Dispatch `code-reviewer` agent, one self-fix cycle for blocking issues, escalate if unresolved.
+Dispatch the `speculator:code-reviewer:code-reviewer` agent with the spec, plan, and any Gate 2c evidence (as claims to verify), one self-fix cycle for blocking issues, escalate if unresolved.
 → Read `references/phase-review.md` for detailed steps.
 
 ### Phase 5: Evidence Package & Merge (Gate 4)

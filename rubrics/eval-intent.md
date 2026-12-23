@@ -196,6 +196,8 @@ Nice-to-have improvements.
 
 ## Gate Decision
 
+> **Invoker-only — not part of the scorer's reading.** This section describes how the *invoking skill* stamps `threshold` and `result` after the scorer finishes. The blinded scorer agent is instructed to skip it.
+
 The gate passes only when all three conditions are met:
 1. Overall score >= threshold (from `gates.eval-intent.threshold` in `sdlc.local.md`, default 6.5)
 2. Every dimension >= per-dimension minimum (default 4)

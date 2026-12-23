@@ -46,6 +46,8 @@ export interface AssembleOptions {
   mechanicalPath?: string;
   graphUnavailable?: true;
   judgePath: string;
+  /** The two repeat judge files of a borderline run (median-of-3). Exactly two, or absent. */
+  judgeRerunPaths?: string[];
   specId: string;
   diffRange: string;
   manifestPath?: string;
@@ -234,6 +236,44 @@ function parseJudgeFile(judgePath: string): ParsedJudge {
   return { dimensions, flags, reasoning };
 }
 
+/**
+ * Half-width of the borderline band around the threshold: about two band-edge
+ * test-retest sigmas (0.343), i.e. 6.3-7.7 at the default 7.0 bar. See
+ * rubrics/comprehension.md "Measured reliability record".
+ */
+const BORDERLINE_HALF_WIDTH_TENTHS = 7;
+
+/** True when a single-run `overall` is too close to `threshold` to act on by itself. */
+export function isBorderline(overall: number, threshold: number): boolean {
+  return Math.round(Math.abs(overall - threshold) * 10) <= BORDERLINE_HALF_WIDTH_TENTHS;
+}
+
+/**
+ * Combines the three judge runs of a borderline artifact. The run with the
+ * median `overall` supplies the dimensions and reasoning, so the recorded
+ * overall stays recomputable from one real run. Finding discovery is
+ * stochastic at the band edge, so flags from the other two runs are kept
+ * (prefixed with their run number) rather than dropped with their scores.
+ */
+function combineJudgeRuns(runs: ParsedJudge[]): { judge: ParsedJudge; medianRun: number } {
+  const order = runs
+    .map((run, index) => ({ index, overall: computeOverall(run.dimensions) }))
+    .sort((a, b) => a.overall - b.overall || a.index - b.index);
+  const medianIndex = order[1]?.index ?? 0;
+  const median = runs[medianIndex] as ParsedJudge;
+  const merge = (key: keyof JudgeFlags) => [
+    ...median.flags[key],
+    ...runs.flatMap((run, i) => (i === medianIndex ? [] : run.flags[key].map((f) => `judge run ${i + 1}: ${f}`))),
+  ];
+  return {
+    judge: {
+      ...median,
+      flags: { blocking: merge("blocking"), recommended: merge("recommended"), advisory: merge("advisory") },
+    },
+    medianRun: medianIndex + 1,
+  };
+}
+
 /** Renders every mechanical blocking finding (symbol_exists, span_valid) as a flags.blocking string. */
 function renderMechanicalBlockingFlags(report: MechanicalReport): string[] {
   const out: string[] = [];
@@ -263,7 +303,16 @@ export function assembleEvidence(opts: AssembleOptions): {
   evidence: Record<string, unknown>;
   result: "pass" | "fail";
 } {
-  const judge = parseJudgeFile(opts.judgePath);
+  const rerunPaths = opts.judgeRerunPaths ?? [];
+  if (rerunPaths.length !== 0 && rerunPaths.length !== 2) {
+    throw new Error(`--judge-reruns takes exactly two judge files (got ${rerunPaths.length})`);
+  }
+  if (new Set([opts.judgePath, ...rerunPaths]).size !== rerunPaths.length + 1) {
+    throw new Error("--judge-reruns must name judge files from separate dispatches (duplicate path)");
+  }
+  const judgeRuns = [opts.judgePath, ...rerunPaths].map(parseJudgeFile);
+  const { judge, medianRun } =
+    judgeRuns.length === 3 ? combineJudgeRuns(judgeRuns) : { judge: judgeRuns[0] as ParsedJudge, medianRun: 1 };
   const graphUnavailable = opts.graphUnavailable === true;
 
   let mechanical: MechanicalReport | { skipped: true };
@@ -323,7 +372,14 @@ export function assembleEvidence(opts: AssembleOptions): {
     mode: "shadow",
     mechanical,
     generator: { model: opts.generatorModel, artifact: generatorArtifact },
-    judge: { model: opts.judgeModel, dispatch_record: "judge-dispatch.md", blinded: true },
+    judge: {
+      model: opts.judgeModel,
+      dispatch_record: "judge-dispatch.md",
+      blinded: true,
+      ...(judgeRuns.length === 3
+        ? { run_overalls: judgeRuns.map((run) => computeOverall(run.dimensions)), median_run: medianRun }
+        : {}),
+    },
     weights: WEIGHTS,
     dimensions: judge.dimensions,
     overall,
@@ -343,7 +399,7 @@ export function assembleEvidence(opts: AssembleOptions): {
 }
 
 export const CLI_USAGE =
-  "bun asbuilt/src/evidence.ts --artifact <p> (--mechanical <p.json> | --graph-unavailable) --judge <p.yml> --spec-id SPEC-NNN --diff-range <r> [--manifest <p>] --threshold <n> --per-dimension-minimum <n> --generator-model <s> --judge-model <s> --out <p>";
+  "bun asbuilt/src/evidence.ts --artifact <p> (--mechanical <p.json> | --graph-unavailable) --judge <p.yml> [--judge-reruns <p2.yml,p3.yml>] --spec-id SPEC-NNN --diff-range <r> [--manifest <p>] --threshold <n> --per-dimension-minimum <n> --generator-model <s> --judge-model <s> --out <p>";
 
 // CLI entry guard — no module-level side effects (importing this file for
 // tests must never trigger a CLI run; see claw-8cjf.2 / extract.ts).
@@ -352,6 +408,7 @@ if (import.meta.main) {
   const mechanicalPath = argValue("--mechanical");
   const graphUnavailableFlag = hasFlag("--graph-unavailable");
   const judgePath = argValue("--judge");
+  const judgeRerunsRaw = argValue("--judge-reruns");
   const specId = argValue("--spec-id");
   const diffRange = argValue("--diff-range");
   const manifestPath = argValue("--manifest");
@@ -389,6 +446,7 @@ if (import.meta.main) {
     generatorModel,
     judgeModel,
     outPath,
+    ...(judgeRerunsRaw !== undefined ? { judgeRerunPaths: judgeRerunsRaw.split(",") } : {}),
     ...(manifestPath !== undefined ? { manifestPath } : {}),
     ...(graphUnavailableFlag ? { graphUnavailable: true as const } : { mechanicalPath }),
   };
@@ -403,6 +461,12 @@ if (import.meta.main) {
     // assembler/contract error (blinding violation, invalid dims, unreadable
     // input) exits non-zero, via the catch below.
     console.log(`Wrote ${outPath} (result=${result})`);
+    const mechanicallyBlocked = (evidence.mechanical as { blocking?: boolean }).blocking === true;
+    if (!judgeRerunsRaw && !mechanicallyBlocked && isBorderline(evidence.overall as number, opts.threshold)) {
+      console.log(
+        `borderline=true (overall ${evidence.overall} is within 0.7 of ${opts.threshold}) — not a settled verdict: re-judge twice and pass --judge-reruns, or get human review`,
+      );
+    }
     process.exit(0);
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));

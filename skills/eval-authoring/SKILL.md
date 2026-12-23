@@ -81,17 +81,35 @@ Generate the eval autonomously by:
 
 Write the partial session marker after each eval.
 
-### 4. Score the eval set
+### 4. Guided mode checkpoint (from sdlc-run context)
 
-Dispatch the `eval-intent-scorer` agent with:
+When called from sdlc-run in guided mode, review the authored evals BEFORE scoring:
+1. Display all authored evals for review
+2. Use `AskUserQuestion`: "Review the authored evals above. Options: (a) approve all, (e) edit specific AC number, (r) reject specific AC number — your choice?"
+3. If edit/reject: update the file, then repeat this checkpoint
+4. If approve: proceed to Step 5 (scoring)
+
+In any other mode, skip this step.
+
+### 5. Score the eval set
+
+**Prepare the values the scorer needs.** Weights: `gates.eval-intent.weights` from the config if defined, otherwise the Default Weights table in `${CLAUDE_PLUGIN_ROOT}/rubrics/eval-intent.md`. Minimum: `gates.eval-intent.per_dimension_minimum`.
+
+**If `evidence/gate-2a-eval-intent.yml` already exists**, read the flags you still need from it, then delete it before dispatching. Its stamped `threshold` and `result` would unblind the scorer.
+
+Dispatch the `speculator:eval-intent-scorer:eval-intent-scorer` agent with:
 - Spec path
 - Evals directory (`docs/specs/{feature}/evals/`)
 - SYSTEM-SPEC.md path (pass even if doesn't exist — agent handles missing file)
 - The spec's declared `domain:` frontmatter (if any), written inline — in split-layout projects the scorer reads the index plus only that domain's file(s) for its conflict check, all domain files when undeclared (the subset-read rule in `lib/system-spec-layout.md`)
 - Worktree root path
-- Config path
+- The weights and per-dimension minimum, written inline
 
-### 5. Feedback loop (max `max_eval_retries` attempts)
+**Do NOT pass the config path or the threshold.** A judge that reads the pass threshold before scoring invites score-attraction bias.
+
+**Stamp the scorecard.** After the agent writes it, this skill — not the scorer — writes `threshold:` (from `gates.eval-intent.threshold`) and `result:` — `pass` only if `overall` >= threshold AND every dimension >= the minimum AND `flags.blocking` and `system_spec_conflicts` are both empty; otherwise `fail`. Do this after every re-dispatch too.
+
+### 6. Feedback loop (max `max_eval_retries` attempts)
 
 If `result: fail` in the scorecard:
 
@@ -108,14 +126,14 @@ Suggested improvements:
 
 Which eval files would you like to revise? (Enter AC numbers, e.g. "1 3" or "all")
 ```
-Accept revisions, overwrite the eval files, re-dispatch the scorer.
+Accept revisions, overwrite the eval files, and repeat Step 5.
 
 **Full auto mode:**
 Read the flags. For each blocking flag:
 - If it's an implementation-detail issue: rewrite the affected eval(s) to remove the implementation reference
 - If it's a missing anti-pattern coverage: add "Would fail if" statements referencing the uncovered anti-pattern
 - If it's a journey gap: extend the relevant eval to trace the full journey
-Re-dispatch the scorer.
+Repeat Step 5.
 
 If retries exhausted and still failing:
 ```
@@ -130,14 +148,14 @@ Options:
 ```
 In full_auto mode: escalate to human. Stop the pipeline.
 
-### 6. SYSTEM-SPEC.md conflict blocking
+### 7. SYSTEM-SPEC.md conflict blocking
 
 If the scorecard contains `system_spec_conflicts` entries:
 - These are blocking — the pipeline cannot proceed
 - Present each conflict with its three resolution options (revise eval, update amends frontmatter, or override with justification)
 - Do not proceed to Phase 3 until conflicts are resolved or overridden
 
-### 7. Override handling
+### 8. Override handling
 
 If the user chooses to override:
 - Prompt for written justification (cannot be empty)
@@ -151,14 +169,6 @@ If the user chooses to override:
   ```
 - Change `result: fail` to `result: override-pass`
 - Remove the partial session marker
-
-### 8. Guided mode checkpoint (from sdlc-run context)
-
-When called from sdlc-run in guided mode, after authoring is complete but BEFORE scoring:
-1. Display all authored evals for review
-2. Use `AskUserQuestion`: "Review the authored evals above. Options: (a) approve all, (e) edit specific AC number, (r) reject specific AC number — your choice?"
-3. If edit/reject: update the file and loop back to Step 4 (re-score after changes)
-4. If approve: proceed to Step 4 (scoring)
 
 ### 9. Commit and conclude
 

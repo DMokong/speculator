@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import type { MechanicalReport } from "../src/check";
-import { type AssembleOptions, assembleEvidence, computeOverall, roundHalfUp1 } from "../src/evidence";
+import { type AssembleOptions, assembleEvidence, computeOverall, isBorderline, roundHalfUp1 } from "../src/evidence";
 import { type GraphManifest, saveManifest } from "../src/manifest";
 
 const ASBUILT_ROOT = new URL("..", import.meta.url).pathname;
@@ -454,10 +454,82 @@ describe("computeOverall: exact integer arithmetic (regression for float-summati
   });
 });
 
+describe("borderline median-of-3", () => {
+  const judgeYaml = (dim: number, blocking: string[] = []) =>
+    [
+      "dimensions:",
+      ...["ac_coverage", "accuracy", "spec_fidelity", "scope_containment"].map((k) => `  ${k}: ${dim}`),
+      "flags:",
+      `  blocking: ${JSON.stringify(blocking)}`,
+      "",
+    ].join("\n");
+
+  function threeRuns(dir: string, dims: [number, number, number], blocking: string[][] = [[], [], []]) {
+    const [first, ...rest] = dims.map((d, i) => writeYaml(dir, `run-${i + 1}.yml`, judgeYaml(d, blocking[i])));
+    return baseOpts(dir, { judgePath: first as string, judgeRerunPaths: rest });
+  }
+
+  test("band is threshold +/- 0.7 inclusive: 6.3-7.7 at the default bar", () => {
+    expect([6.2, 6.3, 7.0, 7.7, 7.8].map((o) => isBorderline(o, 7))).toEqual([false, true, true, true, false]);
+  });
+
+  test("the median run decides, in either direction and in any order", () => {
+    const failFirst = assembleEvidence(threeRuns(makeTmpDir("asbuilt-median-"), [6, 8, 7]));
+    expect(failFirst.evidence.overall).toBe(7);
+    expect(failFirst.result).toBe("pass");
+    expect(failFirst.evidence.judge).toMatchObject({ run_overalls: [6, 8, 7], median_run: 3 });
+
+    const passFirst = assembleEvidence(threeRuns(makeTmpDir("asbuilt-median-"), [7, 6, 6]));
+    expect(passFirst.evidence.overall).toBe(6);
+    expect(passFirst.result).toBe("fail");
+  });
+
+  test("a blocking flag from a non-median run survives with its run number", () => {
+    const { evidence } = assembleEvidence(
+      threeRuns(makeTmpDir("asbuilt-median-"), [7, 6, 8], [[], ["accuracy: AC2 contradicts diff"], []]),
+    );
+    expect((evidence.flags as { blocking: string[] }).blocking).toEqual(["judge run 2: accuracy: AC2 contradicts diff"]);
+  });
+
+  test("rejects anything but two separate reruns, and enforces blinding on each", () => {
+    const dir = makeTmpDir("asbuilt-median-");
+    const opts = threeRuns(dir, [7, 7, 7]);
+    const [second, third] = opts.judgeRerunPaths as [string, string];
+    expect(() => assembleEvidence({ ...opts, judgeRerunPaths: [second] })).toThrow(/exactly two/);
+    expect(() => assembleEvidence({ ...opts, judgeRerunPaths: [second, second] })).toThrow(/duplicate/);
+    writeFileSync(third, `${judgeYaml(7)}result: pass\n`);
+    expect(() => assembleEvidence(opts)).toThrow(/must not stamp/);
+  });
+});
+
 describe("CLI: bun src/evidence.ts", () => {
   function spawn(args: string[]) {
     return Bun.spawnSync(["bun", "src/evidence.ts", ...args], { cwd: ASBUILT_ROOT });
   }
+
+  test("announces a borderline single run, and stays quiet once two reruns are supplied", () => {
+    const dir = makeTmpDir("asbuilt-evidence-cli-borderline-");
+    const opts = baseOpts(dir);
+    const args = [
+      "--artifact", opts.artifactPath,
+      "--graph-unavailable",
+      "--judge", opts.judgePath,
+      "--spec-id", opts.specId,
+      "--diff-range", opts.diffRange,
+      "--threshold", "7",
+      "--per-dimension-minimum", "5",
+      "--generator-model", opts.generatorModel,
+      "--judge-model", opts.judgeModel,
+      "--out", opts.outPath,
+    ];
+    expect(spawn(args).stdout.toString("utf8")).toContain("borderline=true");
+
+    const reruns = [2, 3].map((n) => writeYaml(dir, `judge-${n}.yml`, cleanJudgeYaml)).join(",");
+    const rerun = spawn([...args, "--judge-reruns", reruns]);
+    expect(rerun.exitCode).toBe(0);
+    expect(rerun.stdout.toString("utf8")).not.toContain("borderline=true");
+    expect(parse(readFileSync(opts.outPath, "utf8")).judge.run_overalls).toEqual([7.5, 7.5, 7.5]);
+  });
 
   test("writes gate-2c-asbuilt.yml with invoker-stamped, recomputable evidence and exits 0 on pass", () => {
     const dir = makeTmpDir("asbuilt-evidence-cli-");

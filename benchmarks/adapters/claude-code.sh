@@ -88,13 +88,13 @@ if [[ "$CLAUDE_BIN" == *"node_modules"* ]]; then
   CLAUDE_BIN="$HOME/.local/bin/claude"
 fi
 
-# Map matrix model IDs to Claude CLI model identifiers
-# Claude CLI accepts aliases (sonnet, opus) or full names (claude-sonnet-4-6)
+# Map matrix model IDs to Claude CLI model identifiers.
+# A versioned label (sonnet-4-6) must run that version, so it becomes the full
+# model ID; a bare alias (sonnet) floats to whatever the CLI resolves it to.
+# Keep in step with _map_claude_model in src/spec_bench/scoring.py.
 case "$MODEL" in
-  sonnet-4-6|sonnet)  CLAUDE_MODEL="sonnet" ;;
-  opus-4-6|opus)      CLAUDE_MODEL="opus" ;;
-  claude-*)           CLAUDE_MODEL="$MODEL" ;;  # Already a full name
-  *)                  CLAUDE_MODEL="$MODEL" ;;  # Pass through as-is
+  sonnet-[0-9]*|opus-[0-9]*|haiku-[0-9]*|fable-[0-9]*) CLAUDE_MODEL="claude-$MODEL" ;;
+  *)                                                   CLAUDE_MODEL="$MODEL" ;;  # Alias or full name
 esac
 
 # --output-format json wraps the response in a JSON envelope whose `result`

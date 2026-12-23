@@ -453,6 +453,8 @@ Each dimension must score >= 4 individually (configurable via `gates.eval-qualit
 
 ### Gate Decision
 
+> **Invoker-only — not part of the scorer's reading.** This section describes how the *invoking skill* stamps `threshold` and `result` after the scorer finishes. The blinded scorer agent is instructed to skip it.
+
 Passes when ALL three conditions hold:
 1. Overall score >= 6.5 (configurable via `gates.eval-quality.threshold`)
 2. Every dimension >= 4 (configurable via `gates.eval-quality.per_dimension_minimum`)

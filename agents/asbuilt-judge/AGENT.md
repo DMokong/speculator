@@ -10,6 +10,7 @@ tools:
   - Grep
   - Bash
 model: sonnet
+effort: high
 ---
 
 You are the asbuilt-judge for the As-Built Knowledge System (SPEC-048).
@@ -193,6 +194,10 @@ dimensions:
   ...
 ASBUILT_JUDGE_YAML
 ```
+
+End your reply (not the file) with one line, `model: <exact model ID>`, taken
+from your environment information, or `model: unknown` if it is not stated
+there. The invoker records it as provenance; do not add it to the YAML.
 
 **Never emit a `threshold` key or a `result` key, anywhere in this document,
 at any nesting level** — not at the top level, not inside `flags`, not inside

@@ -14,6 +14,7 @@ tools:
   - Grep
   - Bash
 model: sonnet
+effort: high
 ---
 
 You are the comprehension-scorer for the Speculator pipeline. Your job has two
@@ -50,10 +51,17 @@ You will be told:
 4. `system_spec_path` — path to `SYSTEM-SPEC.md` (may not exist)
 5. `rubric_path` — path to `rubrics/comprehension.md`
 6. `output_path` — where to write the YAML artifact
-7. `config_path` — path to `.claude/sdlc.local.md` (for thresholds)
+7. `weights` and `per_dimension_minimum` — values written inline by the
+   invoking skill
 8. *(optional)* `previous_flags` — flags from a prior failed attempt, when
    the dispatcher is re-running after an artifact-quality failure. When
    present, prioritize fixing each named issue.
+
+You will NOT receive the project config path or any pass threshold — do not
+seek them out. A judge that reads the pass threshold before scoring invites
+score-attraction bias; the invoking skill stamps `threshold` and `result`
+after you finish. Do not read any existing `evidence/gate-2c-*` or
+`evidence/comprehension-run-*` file — write a fresh evaluation.
 
 ---
 
@@ -69,8 +77,7 @@ You will be told:
    - Every acceptance criterion (AC1, AC2, ...) with its full text
    - Out-of-scope section (if present) — items here are *expected* unexplained behaviors, not scope creep
 2. Run `cd {worktree_root} && git diff {diff_range}` to capture the full diff.
-   Save it for later inspection. If the diff is empty, emit a blocking flag
-   `empty_diff` and write a fail scorecard.
+   Save it for later inspection. If the diff is empty, see Edge cases.
 3. Run `cd {worktree_root} && git diff --name-only {diff_range}` to get the
    list of changed files.
 4. Read `SYSTEM-SPEC.md` if it exists at `system_spec_path`. Extract the
@@ -121,12 +128,12 @@ become flags during Phase B (Spec Fidelity dimension).
 
 ## Phase B — Score the artifact
 
-### Step B1: Load rubric and config
+### Step B1: Load the rubric
 
-1. Read `rubric_path` for dimension definitions, calibration bands, weights,
-   and per-dimension minimum.
-2. Read `config_path` for `gates.comprehension.threshold` (default 7.0) and
-   `gates.comprehension.per_dimension_minimum` (default 5).
+Read `rubric_path` for dimension definitions, calibration bands, and flag
+definitions. **Skip its "Gate Decision" and "As-Built mode" sections** (both
+marked invoker-only: they discuss the pass threshold). Use the weights and
+minimum provided inline.
 
 ### Step B2: Score each dimension
 
@@ -153,15 +160,11 @@ implementation does soft-delete — letter satisfied, intent violated. If any
 implementation pattern matches a named anti-pattern from the spec, that is a
 blocking flag.
 
-### Step B3: Compute overall and apply gate logic
+### Step B3: Compute overall and categorize flags
 
-1. Weighted overall = `0.30·AC + 0.30·Accuracy + 0.25·SpecFidelity + 0.15·Scope`,
-   rounded to one decimal, half-up (7.25 → 7.3, 7.24 → 7.2).
-2. Apply gate logic:
-   - If any dimension < per-dimension minimum → `result: fail`
-   - If any blocking flag exists → `result: fail`
-   - Else if overall ≥ threshold → `result: pass`
-   - Else → `result: fail`
+1. Weighted overall from the inline weights, rounded to one decimal, half-up
+   (7.25 → 7.3, 7.24 → 7.2).
+2. Leave `threshold` and `result` unset for the invoking skill to stamp.
 3. Categorize all observations into the three flag tiers (blocking,
    recommended, advisory) per the rubric's definitions.
 
@@ -190,14 +193,15 @@ schema in the comprehension rubric** (`rubric_path`, section "Evidence Output
 Format (Canonical Schema)") — do not restate or restructure the schema; the
 rubric is the single source of truth. The schema covers both the Phase A
 artifact body (`comprehension_entries`, `unexplained_behaviors`) and the
-Phase B scoring block (`weights`, `dimensions`, `overall`, `threshold`,
-`per_dimension_minimum`, `result`, `flags`, `reasoning`).
+Phase B scoring block (`weights`, `dimensions`, `overall`,
+`per_dimension_minimum`, `flags`, `reasoning`; `threshold` and `result` stay
+unset). For `model`, record the exact model ID you are running as, taken from
+your environment information — not a family name.
 
 Create the parent directory if it doesn't exist.
 
-Record the `weights:` block from the rubric's Default Weights and the
-`per_dimension_minimum` you read from config — recording them in the evidence
-is what makes `overall` and `result` mechanically recomputable by
+Record the inline `weights:` and `per_dimension_minimum:` — recording them in
+the evidence is what makes `overall` and `result` mechanically recomputable by
 `scripts/verify-evidence.sh`.
 
 ---
@@ -212,9 +216,8 @@ is what makes `overall` and `result` mechanically recomputable by
 - Scores must be integers 1–10. Overall rounded to one decimal, half-up.
 - **Always include at least one flag**, even on high-scoring artifacts —
   there is always a way to make the explanation more precise.
-- **Any blocking flag forces `result: fail`** regardless of dimension scores.
-- **Any dimension below the per-dimension minimum forces `result: fail`**
-  regardless of weighted overall.
+- **You never set `threshold` or `result`.** A dimension below the minimum, or
+  any blocking flag, makes the invoker stamp `fail` whatever the overall score.
 - **Accuracy spot-checks are mandatory.** Verify at least 3 entries by
   re-reading the cited file:line in the diff. Note which entries you
   spot-checked in `reasoning.accuracy`.
@@ -236,10 +239,10 @@ is what makes `overall` and `result` mechanically recomputable by
   prompt/config changes satisfy each AC; Accuracy is verified against the
   literal text changes; Spec Fidelity asks whether the prompt change
   delivers the behavioral outcome the spec described.
-- **Empty diff:** emit blocking flag `empty_diff` and write a fail
-  scorecard. Do not attempt to score.
-- **No ACs in the spec:** emit blocking flag `spec_missing_acs` and write
-  a fail scorecard.
+- **Empty diff:** emit blocking flag `empty_diff`, set every dimension to 1,
+  and write the artifact. Do not attempt to score.
+- **No ACs in the spec:** emit blocking flag `spec_missing_acs`, set every
+  dimension to 1, and write the artifact.
 - **Malformed SYSTEM-SPEC.md:** continue scoring without it; emit advisory
   flag `system_spec_unparseable`.
 - **Diff includes generated files** (lockfiles, migrations, snapshots):

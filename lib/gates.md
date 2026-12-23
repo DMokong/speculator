@@ -64,7 +64,7 @@ Asbuilt-mode touchpoints: `skills/asbuilt-gate/SKILL.md`, `agents/asbuilt-genera
 
 ### Blinding scope (which judges see thresholds)
 
-**Gate 1 (spec-scorer) is currently the only blinded judge**: it receives weights, dimension minimum, risk signals, and the resolved SYSTEM-SPEC.md path inline — never the config path or any threshold — and the invoking skill stamps `threshold`/`result` post-dispatch. The Gate 2a/2b/2c judges (eval-intent-scorer, eval-quality-scorer, comprehension-scorer) still receive the project config path and read their own thresholds; extending invoker-stamping to them is a known follow-up, not an accident of omission.
+**Every scored gate's judge is blinded** (Gates 1, 2a, 2b, and 2c in both modes). Each judge receives its weights and per-dimension minimum inline (the as-built judge receives neither) — never the project config path or any threshold — and is told to skip its rubric's invoker-only sections. The invoking skill stamps `threshold` and `result` post-dispatch, and removes any earlier stamped evidence file before a re-dispatch. A new scored gate must follow the same pattern.
 
 ## Touchpoints when adding a gate
 

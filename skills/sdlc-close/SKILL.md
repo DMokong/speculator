@@ -112,7 +112,7 @@ stays at its closed/compacted status and the fold can be re-run manually per
    c. If on main: just confirm all gates passed and work is committed.
 
 6. **Compact into system spec** (runs after merge lands on main):
-   - Invoke the `spec-compactor` agent (from `${CLAUDE_PLUGIN_ROOT}/agents/spec-compactor/AGENT.md`) with:
+   - Invoke the `speculator:spec-compactor:spec-compactor` agent with:
      - `spec_path`: path to the closing spec
      - `system_spec_path`: `{spec_dir}/SYSTEM-SPEC.md`
    - The agent produces an updated SYSTEM-SPEC.md (or creates it if this is the first compaction). In split-layout projects (detected per `${CLAUDE_PLUGIN_ROOT}/lib/system-spec-layout.md`) it instead routes behaviors to `SYSTEM-SPEC-<domain>.md` from the closing spec's `domain:` frontmatter and maintains the index's Domains-table row; single-file projects are unchanged.
@@ -137,7 +137,7 @@ stays at its closed/compacted status and the fold can be re-run manually per
 ### Strategy: `pr`
 
 5. **Compact into system spec** (runs on the feature branch, before PR creation):
-   - Invoke the `spec-compactor` agent (from `${CLAUDE_PLUGIN_ROOT}/agents/spec-compactor/AGENT.md`) with:
+   - Invoke the `speculator:spec-compactor:spec-compactor` agent with:
      - `spec_path`: path to the closing spec
      - `system_spec_path`: `{spec_dir}/SYSTEM-SPEC.md`
    - The agent produces an updated SYSTEM-SPEC.md (or creates it if this is the first compaction). In split-layout projects (detected per `${CLAUDE_PLUGIN_ROOT}/lib/system-spec-layout.md`) it instead routes behaviors to `SYSTEM-SPEC-<domain>.md` from the closing spec's `domain:` frontmatter and maintains the index's Domains-table row; single-file projects are unchanged.

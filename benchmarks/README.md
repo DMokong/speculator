@@ -25,11 +25,11 @@ Targets are defined along three axes:
 
 | Axis | Values |
 |------|--------|
-| **LLM** | claude-opus-4-6, claude-sonnet-4-6, gpt-4.1 |
+| **LLM** | claude-opus-4-6, claude-sonnet-4-6, claude-opus-5-6, claude-sonnet-5-6, gpt-4.1 |
 | **Process** | vanilla (no system prompt), superpowers (Superpowers skill loaded) |
 | **Harness** | claude-code, copilot-cli |
 
-The `default.yml` matrix defines 8 targets covering the cross-product of harnesses, models, and processes:
+The `default.yml` matrix defines 12 targets across harnesses, models, and processes. A versioned model label (`sonnet-4-6`) always runs that exact version; a bare alias (`sonnet`) runs whatever the CLI currently resolves it to:
 
 | ID | Harness | Model | Process |
 |----|---------|-------|---------|
@@ -37,6 +37,10 @@ The `default.yml` matrix defines 8 targets covering the cross-product of harness
 | cc-vanilla-sonnet | claude-code | sonnet-4-6 | vanilla |
 | cc-sp-opus | claude-code | opus-4-6 | superpowers |
 | cc-sp-sonnet | claude-code | sonnet-4-6 | superpowers |
+| cc-vanilla-opus-5-6 | claude-code | opus-5-6 | vanilla |
+| cc-vanilla-sonnet-5-6 | claude-code | sonnet-5-6 | vanilla |
+| cc-sp-opus-5-6 | claude-code | opus-5-6 | superpowers |
+| cc-sp-sonnet-5-6 | claude-code | sonnet-5-6 | superpowers |
 | copilot-vanilla-gpt41 | copilot-cli | gpt-4.1 | vanilla |
 | copilot-sp-gpt41 | copilot-cli | gpt-4.1 | superpowers |
 | copilot-vanilla-opus | copilot-cli | opus-4-6 | vanilla |

@@ -210,6 +210,50 @@ TEMPLATE_EXTRACT="$(awk '/^## --init Flag/{f=1} f && /^```yaml$/{b=1; next} b &&
 FIXTURE_CONTENT="$(cat "$ROOT/tests/fixtures/prime/doctor-init.reference.md")"
 check "doctor --init template byte-identical to prime reference fixture" "[ \"\$TEMPLATE_EXTRACT\" = \"\$FIXTURE_CONTENT\" ]"
 
+bold "=== Judge Blinding, Effort and Dispatch Names (v2.22.0) ==="
+# No scorer may be told where the config is or what the bar is; the invoking
+# skill stamps threshold/result. (asbuilt-judge is pinned in agents.test.ts.)
+for scorer in spec-scorer eval-intent-scorer eval-quality-scorer comprehension-scorer; do
+  f="$ROOT/agents/$scorer/AGENT.md"
+  check "[$scorer] is told it receives no threshold" "grep -qF 'You will NOT receive the project config path or any pass threshold' '$f'"
+  check "[$scorer] names no config path or threshold value" "! grep -qE 'sdlc\.local\.md|config_path|\b(6\.5|7\.0|8\.3|8\.5)\b' '$f'"
+done
+for rubric in spec-quality eval-intent eval-quality comprehension; do
+  check "[$rubric] Gate Decision section is marked invoker-only" "grep -A2 -E '^##+ Gate Decision' '$ROOT/rubrics/$rubric.md' | grep -qF 'Invoker-only'"
+done
+for dispatcher in skills/spec-score/SKILL.md skills/eval-authoring/SKILL.md skills/sdlc-run/references/phase-eval-quality.md skills/sdlc-run/references/phase-comprehension.md; do
+  check "dispatcher withholds the threshold ($dispatcher)" "grep -qiE 'do not pass the config' '$ROOT/$dispatcher'"
+  check "dispatcher stamps the result ($dispatcher)" "grep -qF 'flags.blocking' '$ROOT/$dispatcher'"
+done
+for judge in spec-scorer eval-intent-scorer eval-quality-scorer comprehension-scorer asbuilt-judge code-reviewer quiz-verifier; do
+  check "[$judge] frontmatter sets effort: high" "awk '/^---\$/{n++; next} n==1' '$ROOT/agents/$judge/AGENT.md' | grep -qx 'effort: high'"
+done
+# Plugin agents in agents/<name>/AGENT.md register as speculator:<name>:<name>.
+for dir in "$ROOT"/agents/*/; do
+  a="$(basename "$dir")"
+  check "[$a] dispatched by its scoped name" "grep -rqF 'speculator:$a:$a' '$ROOT/skills'"
+done
+
+bold "=== Gate 2c Evidence Use and Borderline Scores (v2.22.0) ==="
+PHASE_REVIEW="$ROOT/skills/sdlc-run/references/phase-review.md"
+for f in gate-2c-comprehension.yml gate-2c-asbuilt.yml asbuilt-artifact.yml; do
+  check "phase-review.md passes $f" "grep -qF '$f' '$PHASE_REVIEW'"
+  check "gate-check Gate 3 reads $f" "sed -n '/^## Gate 3/,/^## Gate 4/p' '$GATE_CHECK' | grep -qF '$f'"
+done
+check "code-reviewer treats 2c evidence as claims" "grep -qF 'claims to verify, not facts' '$ROOT/agents/code-reviewer/AGENT.md'"
+check "asbuilt-gate implements median-of-3" "grep -qF -- '--judge-reruns evidence/asbuilt-judge-2.yml,evidence/asbuilt-judge-3.yml' '$ASBUILT_GATE_SKILL'"
+check "legacy gate implements median-of-3" "grep -qF 'median-of-3' '$PHASE_COMPREHENSION'"
+check "asbuilt-gate states the live case" "grep -qF 'this IS the live Gate 2c' '$ASBUILT_GATE_SKILL'"
+check "asbuilt-gate stamps resolved model IDs" "! grep -qE -- '--(judge|generator)-model claude-sonnet( |\$)' '$ASBUILT_GATE_SKILL'"
+
+bold "=== Autonomy Defaults and Eval Order (v2.22.0) ==="
+for f in "$SDLC_DOCTOR" "$ROOT/skills/sdlc-run/references/phase-scoring.md" "$ROOT/README.md"; do
+  check "8.5 / 8.3 defaults in ${f#"$ROOT"/}" "grep -qE 'self_improvement_trigger: 8\.5' '$f' && grep -qE 'full_auto_threshold: 8\.3' '$f'"
+done
+check "sdlc-run trust ladder uses 8.5 / 8.3" "grep -qF 'self_improvement_trigger (8.5)' '$SDLC_RUN' && grep -qF 'full_auto_threshold (8.3)' '$SDLC_RUN'"
+check "no 8.0 / 7.8 autonomy defaults left in skills" "! grep -rqE '(^|[^v0-9.])(8\.0|7\.8)([^0-9]|\$)' '$ROOT/skills'"
+check "guided eval review comes before scoring" "[ \$(grep -n '^### .*Guided mode checkpoint' '$ROOT/skills/eval-authoring/SKILL.md' | cut -d: -f1) -lt \$(grep -n '^### .*Score the eval set' '$ROOT/skills/eval-authoring/SKILL.md' | cut -d: -f1) ]"
+
 bold "=== System-Spec Layout Consistency (SPEC-003) ==="
 # Single-source rule (SPEC-003 R1 / Risk 2): the split-vs-single-file detection
 # markers and domain routing rules live ONLY in lib/system-spec-layout.md, and

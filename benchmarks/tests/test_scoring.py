@@ -1,4 +1,6 @@
 import json
+import re
+import subprocess
 import pytest
 import yaml
 from pathlib import Path
@@ -584,8 +586,8 @@ def test_parse_envelope_result_without_usage_returns_null_tokens():
 
 
 def test_score_spec_provenance_records_post_map_model(tmp_path):
-    """Alias model forms (sonnet-4-6) map to floating CLI aliases — provenance
-    must record what was actually passed to --model, not the pre-map value."""
+    """Versioned labels (sonnet-4-6) map to the full model ID — provenance must
+    record what was actually passed to --model, not the pre-map label."""
     spec_file = tmp_path / "spec.md"
     spec_file.write_text("# Spec")
 
@@ -594,12 +596,60 @@ def test_score_spec_provenance_records_post_map_model(tmp_path):
         scorecard = score_spec(spec_file, tmp_path, model="sonnet-4-6")
 
     cmd = mock_run.call_args[0][0]
-    assert cmd[cmd.index("--model") + 1] == "sonnet"
+    assert cmd[cmd.index("--model") + 1] == "claude-sonnet-4-6"
     # Provenance asserts the model the CLI actually ran
-    assert scorecard["scorer"]["model"] == "sonnet"
+    assert scorecard["scorer"]["model"] == "claude-sonnet-4-6"
 
     written = yaml.safe_load((tmp_path / "scorecard-v0.yml").read_text())
-    assert written["scorer"]["model"] == "sonnet"
+    assert written["scorer"]["model"] == "claude-sonnet-4-6"
+
+
+MODEL_LABELS = [
+    ("sonnet-4-6", "claude-sonnet-4-6"),
+    ("opus-4-6", "claude-opus-4-6"),
+    ("sonnet-5-6", "claude-sonnet-5-6"),
+    ("opus-5-6", "claude-opus-5-6"),
+    ("sonnet", "sonnet"),
+    ("opus", "opus"),
+    ("claude-sonnet-4-6", "claude-sonnet-4-6"),
+    ("gpt-4.1", "gpt-4.1"),
+]
+
+
+@pytest.mark.parametrize("label,expected", MODEL_LABELS)
+def test_versioned_labels_pin_and_aliases_float(label, expected):
+    from spec_bench.scoring import _map_claude_model
+
+    assert _map_claude_model(label) == expected
+
+
+@pytest.mark.parametrize("label,expected", MODEL_LABELS)
+def test_adapter_passes_the_same_model_as_scoring(tmp_path, label, expected):
+    """adapters/claude-code.sh and _map_claude_model must resolve labels alike."""
+    adapter = Path(__file__).resolve().parents[1] / "adapters" / "claude-code.sh"
+    block = re.search(r'^case "\$MODEL" in\n.*?^esac$', adapter.read_text(), re.M | re.S)
+    assert block, "model-mapping case statement not found in adapter"
+    out = subprocess.run(
+        ["bash", "-c", f'MODEL="$1"\n{block.group(0)}\nprintf %s "$CLAUDE_MODEL"', "_", label],
+        capture_output=True, text=True, check=True,
+    )
+    assert out.stdout == expected
+
+
+def test_score_spec_passes_effort_only_when_set(tmp_path):
+    spec_file = tmp_path / "spec.md"
+    spec_file.write_text("# Spec")
+
+    with patch("spec_bench.scoring.subprocess.run") as mock_run:
+        mock_run.return_value = _mock_scorer_run()
+        default = score_spec(spec_file, tmp_path)
+        assert "--effort" not in mock_run.call_args[0][0]
+        pinned = score_spec(spec_file, tmp_path, effort="high")
+        cmd = mock_run.call_args[0][0]
+
+    assert cmd[cmd.index("--effort") + 1] == "high"
+    assert default["scorer"]["effort"] is None
+    assert pinned["scorer"]["effort"] == "high"
 
 
 def test_resolve_production_rubric_anchored_to_plugin_root():
@@ -866,6 +916,6 @@ def test_iteration_log_records_post_map_scorer_model(tmp_path):
             scorer_model="sonnet-4-6",
         )
 
-    assert result["summary"]["scorer_model"] == "sonnet"
+    assert result["summary"]["scorer_model"] == "claude-sonnet-4-6"
     log = yaml.safe_load((spec_dir / "iteration-log.yml").read_text())
-    assert log["summary"]["scorer_model"] == "sonnet"
+    assert log["summary"]["scorer_model"] == "claude-sonnet-4-6"

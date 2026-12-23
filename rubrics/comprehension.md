@@ -388,6 +388,8 @@ Nice-to-have improvements at the author's discretion.
 
 ## Gate Decision
 
+> **Invoker-only — not part of the scorer's reading.** This section describes how the *invoking skill* stamps `threshold` and `result` after the scorer finishes. The blinded scorer agent is instructed to skip it.
+
 The gate passes only when **all three conditions** are met:
 
 1. **Overall score >= threshold** (from `gates.comprehension.threshold` in `sdlc.local.md`, default **7.0**)
@@ -450,9 +452,9 @@ dimensions:
   spec_fidelity: {1-10}
   scope_containment: {1-10}
 overall: {weighted, 1 decimal, half-up}
-threshold: {from config, default 7.0}
-per_dimension_minimum: {from config, default 5}
-result: pass | fail
+threshold:                  # the scorer leaves this unset — stamped by the invoking skill
+per_dimension_minimum: {the minimum provided inline}
+result:                     # the scorer leaves this unset — stamped by the invoking skill (pass | fail)
 
 flags:
   blocking: []
@@ -469,6 +471,8 @@ reasoning:
 ---
 
 ## As-Built mode (v2.13.0)
+
+> **Invoker-only — not part of a scorer's reading.** This section discusses the pass threshold and measured score distributions. The blinded scorers are instructed not to read it.
 
 `gates.comprehension.mode: asbuilt` routes Gate 2c to a different instrument entirely — the As-Built Knowledge System's shadow gate (SPEC-048/049/050), dispatched via `skills/asbuilt-gate/SKILL.md` against the ported `asbuilt/` toolchain and the `asbuilt-generator`/`asbuilt-judge` agent pair, rather than this rubric's own `comprehension-scorer` agent. This section documents what that mode is, what has been measured about it, and what changes for a project that opts in. The dimensions, weights, calibration examples, and Gate Decision logic elsewhere in this file remain the `legacy`-mode contract and are unaffected — `legacy` is the unchanged default.
 
@@ -488,7 +492,7 @@ The numbers below are reproduced from the SPEC-050 validation campaign and its c
 
 **Language scope of the record (SPEC-053):** extraction facts (symbol existence, spans, edges) are language-neutral and mechanically checked for every supported language (TypeScript, Go, Java, Python — each pinned by fixture snapshots). The judged-dimension reliability numbers above, however, were all measured on TypeScript artifacts; judge calibration on non-TypeScript artifacts is an open follow-up — treat non-TS judge scores with the same caution the record earns them, not more.
 
-The band-edge study (`band-edge-sigma.yml`, 2026-07-05) replaces the earlier "pending a band-edge sigma study" caveat with a measured one: a single-run score within ~2σ of the bar (**6.3–7.7**) can plausibly sit on the other side on retest — the live 6.8 fail retested as 5/5 passes. Treat scores within ±1σ (6.7–7.3) as borderline, and do not act on any single-run score inside 6.3–7.7 without a median-of-3 re-dispatch or human review.
+The band-edge study (`band-edge-sigma.yml`, 2026-07-05) replaces the earlier "pending a band-edge sigma study" caveat with a measured one: a single-run score within ~2σ of the bar (**6.3–7.7**) can plausibly sit on the other side on retest — the live 6.8 fail retested as 5/5 passes. Treat scores within ±1σ (6.7–7.3) as borderline, and do not act on any single-run score inside 6.3–7.7 without a median-of-3 re-dispatch or human review. The gate skills implement this in both modes as "within 0.7 of the configured threshold": `skills/asbuilt-gate/SKILL.md` Step 6 for `asbuilt`, `skills/sdlc-run/references/phase-comprehension.md` Step 5 for `legacy`.
 
 ### Blinding and invoker-stamping are structural, not optional
 

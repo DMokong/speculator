@@ -73,4 +73,4 @@ The SDLC workflow uses git worktrees for feature isolation:
 
 `/sdlc run` chains all sub-skills in sequence for autonomous execution with trust-based oversight. See the `sdlc-run` skill for full documentation.
 
-Self-improvement is built into every run — specs scoring below 8.0 go through a refinement loop before the pipeline proceeds. This is by design: engaging with feedback is a practice, not a penalty. Only specs scoring 8.0+ on first pass skip self-improvement.
+Self-improvement is built into every run — specs scoring below 8.5 go through a refinement loop before the pipeline proceeds. This is by design: engaging with feedback is a practice, not a penalty. Only specs scoring 8.5+ on first pass skip self-improvement.

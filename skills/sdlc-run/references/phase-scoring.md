@@ -8,8 +8,8 @@ Read the project config from `.claude/sdlc.local.md` and look for a `run:` block
 
 ```yaml
 run:
-  self_improvement_trigger: 8.0
-  full_auto_threshold: 7.8
+  self_improvement_trigger: 8.5
+  full_auto_threshold: 8.3
   guided_threshold: 7.0
   max_spec_retries: 3
   max_code_retries: 3
@@ -20,7 +20,7 @@ run:
 
 Invoke the `spec-score` skill → produces `evidence/gate-1-scorecard.yml`.
 
-**Scorer context hygiene**: the `spec-score` skill dispatches the spec-scorer agent with ONLY the scoring weights, the dimension minimum, the resolved `spec_dir` (as the inline `{spec_dir}/SYSTEM-SPEC.md` path for impact validation), and the `run.risk_signals` keyword list — never the config file path, any threshold, or the rest of the `run:` block. All four forwarded values are bias-safe (none contains a threshold); a judge that reads the pass threshold before scoring invites score-attraction bias. The skill stamps `threshold` and `result` into the scorecard post-dispatch. The `run:` trust-ladder values read above are for THIS orchestrator's trust decision only — `risk_signals` is the single deliberate exception that crosses the dispatch boundary (the `risk_mismatch` hard gate depends on it). This blinding rule is specific to Gate 1 — see the note in `${CLAUDE_PLUGIN_ROOT}/lib/gates.md` (the 2a/2b/2c judges currently receive the config path).
+**Scorer context hygiene**: the `spec-score` skill dispatches the `speculator:spec-scorer:spec-scorer` agent with ONLY the scoring weights, the dimension minimum, the resolved `spec_dir` (as the inline `{spec_dir}/SYSTEM-SPEC.md` path for impact validation), and the `run.risk_signals` keyword list — never the config file path, any threshold, or the rest of the `run:` block. All four forwarded values are bias-safe (none contains a threshold); a judge that reads the pass threshold before scoring invites score-attraction bias. The skill stamps `threshold` and `result` into the scorecard post-dispatch. The `run:` trust-ladder values read above are for THIS orchestrator's trust decision only — `risk_signals` is the single deliberate exception that crosses the dispatch boundary (the `risk_mismatch` hard gate depends on it). The 2a/2b/2c judges are blinded the same way — see "Blinding scope" in `${CLAUDE_PLUGIN_ROOT}/lib/gates.md`.
 
 Read the scorecard and extract:
 - `overall` score (weighted average)
