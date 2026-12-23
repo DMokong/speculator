@@ -72,6 +72,7 @@ interface MechanicalBlock {
 interface EvidenceShape {
   result?: string;
   mechanical?: MechanicalBlock;
+  borderline?: { state?: string };
   spec_id?: string;
   generator?: { artifact?: string };
 }
@@ -377,6 +378,10 @@ export function fold(opts: FoldOptions): FoldResult {
 
   if (ev.result !== "pass") {
     throw new Error(`refusing to fold: evidence result is not "pass" (got: ${JSON.stringify(ev.result)})`);
+  }
+
+  if (ev.borderline?.state === "unsettled") {
+    throw new Error("refusing to fold: evidence records an unsettled borderline score");
   }
 
   const mechanical = ev.mechanical;

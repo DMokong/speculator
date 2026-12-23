@@ -17,7 +17,7 @@ You are the autonomous orchestrator for the Speculator pipeline. You chain every
 
 > **Self-improvement is built into every pipeline run, not just a fallback for weak specs.**
 >
-> The self-improvement trigger (configurable, default **8.0**) is intentionally set **higher** than the Full Auto threshold (default **7.8**). A spec scoring 7.9 could run autonomously, but engaging with scorer feedback first makes it better. Only specs scoring >= 8.0 on first pass skip self-improvement entirely. This philosophy treats quality refinement as a **practice**, not a penalty.
+> The self-improvement trigger (configurable, default **8.5**) is intentionally set **higher** than the Full Auto threshold (default **8.3**). A spec scoring 8.4 could run autonomously, but engaging with scorer feedback first makes it better. Only specs scoring >= 8.5 on first pass skip self-improvement entirely. This philosophy treats quality refinement as a **practice**, not a penalty.
 
 ---
 
@@ -75,14 +75,14 @@ After resolving the spec, determine where the pipeline left off by checking evid
 | 3a | Gate 2 exists, gate 2b active for this spec (`gates.eval-quality.enabled: true` + `risk_levels` match), no `evidence/gate-2b-eval-quality.yml` | Phase 3a: Eval Quality (Gate 2b) |
 | 3a-retry | `evidence/gate-2b-eval-quality.yml` exists but `result` is not `pass` | Phase 3a: Eval Quality (Gate 2b) |
 | 3b | Gate 2b satisfied (or not active), gate 2c active for this spec (`gates.comprehension.enabled: true` + `risk_levels` match), no `evidence/gate-2c-comprehension.yml` (or `evidence/gate-2c-asbuilt.yml` when `mode: asbuilt`) | Phase 3b: Comprehension (Gate 2c) |
-| 3b-retry | `evidence/gate-2c-comprehension.yml` (or `evidence/gate-2c-asbuilt.yml` when `mode: asbuilt`) exists but `result` is not `pass` | Phase 3b: Comprehension (Gate 2c) |
+| 3b-retry | `evidence/gate-2c-comprehension.yml` (or `evidence/gate-2c-asbuilt.yml` when `mode: asbuilt`) exists but does not satisfy Gate 2c: `result` is `fail` or `unsettled`, or is `pass` with an in-band `overall` and no `borderline:` record | Phase 3b: Comprehension (Gate 2c) |
 | 4 | Gate 2 exists (and 2b/2c each satisfied if active for this spec), no `evidence/gate-3-review.yml` | Phase 4: Review |
 | 5 | Gate 3 exists, no `evidence/gate-4-summary.yml` | Phase 5: Close |
 | 6 | All required gates exist | Pipeline complete — nothing to do |
 
 "Gate 2a satisfied" means: the gate is **not active for this spec** — `gates.eval-intent.enabled` false/absent in sdlc.local.md, OR the block's `risk_levels:` allowlist excludes the spec's effective risk_level (frontmatter `risk_level`, default `medium`; out-of-enum ⇒ fail-safe active — see `lib/gates.md` "Risk-level binding") — OR `evidence/gate-2a-eval-intent.yml` exists with `result: pass` or `result: override-pass`.
 
-"Gate 2b satisfied" and "Gate 2c satisfied" follow the same pattern: the gate is not active for this spec (`enabled` false/absent, or risk-bound-out by `risk_levels`), OR its evidence file exists with `result: pass` (2b and 2c have no `override-pass`).
+"Gate 2b satisfied" and "Gate 2c satisfied" follow the same pattern: the gate is not active for this spec (`enabled` false/absent, or risk-bound-out by `risk_levels`), OR its evidence file exists with `result: pass` (2b and 2c have no `override-pass`). For 2c, a `pass` whose `overall` is within 0.7 of its `threshold` counts only with a `borderline:` record; without one it is unsettled, and Phase 3b settles it (see `lib/gates.md` "Borderline scores").
 
 Announce which phase will start:
 ```
@@ -105,17 +105,17 @@ HARD GATES (any one triggers forced Guided Autopilot):
   └─ scorer flagged risk_mismatch                          → Guided
 
 SCORE-BASED (only if no hard gates triggered):
-  ┌─ overall >= self_improvement_trigger (8.0)
+  ┌─ overall >= self_improvement_trigger (8.5)
   │    → Full Auto (skip self-improvement — spec is strong enough)
   │
   └─ overall < self_improvement_trigger
        → Enter self-improvement loop (max max_spec_retries attempts)
-         ┌─ After improvement, overall >= full_auto_threshold (7.8) → Full Auto
+         ┌─ After improvement, overall >= full_auto_threshold (8.3) → Full Auto
          ├─ Retries exhausted, overall >= guided_threshold (7.0)    → Guided Autopilot
          └─ Retries exhausted, overall < guided_threshold (7.0)     → Stop
 ```
 
-> **Design note:** The self-improvement trigger (8.0) is intentionally higher than the Full Auto threshold (7.8). Self-improvement is a built-in practice, not just a fallback. Only 8.0+ specs skip it. A spec can score 7.9, go through one improvement cycle, land at 8.1, and proceed as Full Auto — stronger for having engaged with the feedback.
+> **Design note:** The self-improvement trigger (8.5) is intentionally higher than the Full Auto threshold (8.3). Self-improvement is a built-in practice, not just a fallback. Only 8.5+ specs skip it. A spec can score 8.2, go through one improvement cycle, land at 8.4, and proceed as Full Auto — stronger for having engaged with the feedback.
 
 ### Self-Improvement Loop
 
@@ -168,7 +168,7 @@ Run only when the gate is active for this spec: `gates.comprehension.enabled: tr
 Follow the steps in `${CLAUDE_PLUGIN_ROOT}/skills/sdlc-run/references/phase-comprehension.md`.
 
 ### Phase 4: Code Review (Gate 3)
-Dispatch `code-reviewer` agent, one self-fix cycle for blocking issues, escalate if unresolved.
+Dispatch the `speculator:code-reviewer:code-reviewer` agent with the spec, plan, and any Gate 2c evidence (as claims to verify), one self-fix cycle for blocking issues, escalate if unresolved.
 → Read `references/phase-review.md` for detailed steps.
 
 ### Phase 5: Evidence Package & Merge (Gate 4)

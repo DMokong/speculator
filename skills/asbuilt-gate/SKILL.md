@@ -2,22 +2,38 @@
 name: asbuilt-gate
 description: >-
   Use when the user says "asbuilt gate", "shadow comprehension gate", or "run
-  the asbuilt shadow gate". Orchestrates the As-Built Knowledge System's
-  shadow Gate 2c (SPEC-048): extracts the deterministic code graph, slices
+  the asbuilt shadow gate", or when Gate 2c runs with
+  `gates.comprehension.mode: asbuilt`. Orchestrates the As-Built Knowledge
+  System's Gate 2c (SPEC-048): extracts the deterministic code graph, slices
   the diff-touched neighborhood, dispatches the asbuilt-generator agent to
   write a comprehension artifact citing graph node ids, runs mechanical
   checks against those citations, dispatches the blinded asbuilt-judge agent
   to score the artifact's semantics, and assembles gate-2c-asbuilt.yml
-  evidence. Additive only — never affects the live Gate 2c or any other
-  gate evidence.
+  evidence. With `mode: asbuilt` this IS the live Gate 2c and its result
+  decides the gate; otherwise it is a shadow run that decides nothing.
 ---
 
-# asbuilt-gate — shadow comprehension gate dispatch
+# asbuilt-gate — as-built comprehension gate dispatch
+
+**Live or shadow?** Read `gates.comprehension` in `.claude/sdlc.local.md`:
+
+- **Live** — the gate is active for this spec and `mode: asbuilt`.
+  `evidence/gate-2c-asbuilt.yml` is the Gate 2c evidence. A `fail` stops the
+  pipeline and Gate 4 checks this file.
+- **Shadow** — anything else (`mode: legacy`, no `mode`, or the gate is not
+  active). The run records evidence for comparison and decides nothing; Gate 2c,
+  if active, is decided by `evidence/gate-2c-comprehension.yml`.
+
+Tell the user which case this run is. The steps are the same in both. The
+evidence file's `mode: shadow` field is a fixed schema label and does not
+answer this question.
 
 This skill is the **invoking session's** orchestration checklist. It is the
 only place that knows the pass/fail threshold, the CLI contracts, and the
-retry policy — the two agents it dispatches (`asbuilt-generator`,
-`asbuilt-judge`) each know only their own narrow job. Follow the seven steps
+retry policy — the two agents it dispatches each know only their own narrow
+job. Dispatch them by their scoped names, `speculator:asbuilt-generator:asbuilt-generator`
+and `speculator:asbuilt-judge:asbuilt-judge`; the steps below shorten these to
+**asbuilt-generator** and **asbuilt-judge**. Follow the seven steps
 in order; do not skip a step without following its named escape hatch.
 
 The `asbuilt/` package ships inside this plugin at `${CLAUDE_PLUGIN_ROOT}/asbuilt/`
@@ -43,7 +59,7 @@ skill isn't necessarily running from inside the plugin's own directory.
 - Verify: `bun asbuilt/src/verify.ts --target <repo>`
 - Slice: `bun asbuilt/src/slice.ts --target <repo> --manifest <path> --diff-range <range>`
 - Check: `bun asbuilt/src/check.ts --manifest <p> --artifact <p> --target <repo> --diff-range <r> [--exclude <json>]`
-- Evidence: `bun asbuilt/src/evidence.ts --artifact <p> (--mechanical <p.json> | --graph-unavailable) --judge <p.yml> --spec-id SPEC-NNN --diff-range <r> [--manifest <p>] --threshold <n> --per-dimension-minimum <n> --generator-model <s> --judge-model <s> --out <p>` — degraded path replaces `--mechanical <p.json>` with `--graph-unavailable` (then `--manifest` is ignored, hash recorded null).
+- Evidence: `bun asbuilt/src/evidence.ts --artifact <p> (--mechanical <p.json> | --graph-unavailable) --judge <p.yml> [--judge-reruns <p2.yml,p3.yml> | --human-review <p.yml>] --spec-id SPEC-NNN --diff-range <r> --diff-sha <sha> [--manifest <p>] --threshold <n> --per-dimension-minimum <n> --generator-model <s> --judge-model <s> --out <p>` — degraded path replaces `--mechanical <p.json>` with `--graph-unavailable` (then `--manifest` is ignored, hash recorded null).
 - Fold: `bun asbuilt/src/fold.ts --evidence <gate-2c-asbuilt.yml> --target <repo> --spec-id SPEC-NNN [--provenance fully-audited|accuracy-audited] [--date YYYY-MM-DD] [--allow-unchecked]`
 - Refresh: `bun asbuilt/src/refresh.ts --target <repo> [--date YYYY-MM-DD]`
 - Graphify-check: `bun asbuilt/src/graphify-check.ts --target <repo> [--graphify-bin <path>] [--html]`
@@ -55,11 +71,41 @@ prefix, evidence-directory targets) for this gate specifically.
 
 ---
 
+## Before Step 1 — Resume an unsettled score
+
+Do this first, before anything is extracted or regenerated. A borderline score
+that is already recorded must be settled, not replaced: starting again would let
+repeated runs re-roll it.
+
+1. Resolve `<repo>`, `diff_range`, and `<evidence_dir>` (this spec's evidence
+   folder, relative to `<repo>`). Compute the diff hash:
+
+   ```
+   git -C <repo> diff <diff_range> -- . ':(exclude)<evidence_dir>' | git hash-object --stdin
+   ```
+
+2. Read `evidence/gate-2c-asbuilt.yml`. If it is missing on disk but committed
+   with `result: unsettled`, an earlier settling run was interrupted: restore it,
+   `evidence/asbuilt-artifact.yml` and `evidence/asbuilt-judge.yml` from `HEAD`.
+3. The score is unsettled if `result: unsettled`, **or** if `result: pass` with
+   `overall` within 0.7 of `threshold` and no `borderline:` record (evidence
+   from before v2.22.0). Otherwise continue with Step 1.
+4. If the recorded `diff_sha` equals the hash from (1) **and**
+   `generator.artifact_sha256` equals `shasum -a 256 evidence/asbuilt-artifact.yml`,
+   nothing has changed. Skip Steps 1–5 and go to "Borderline scores" in Step 6
+   with that artifact and that judge run as run 1. Reuse the model IDs recorded
+   in the evidence.
+5. If either differs or is not recorded, the score belongs to other code or
+   another artifact. Say so, and start over at Step 1.
+
 ## Step 1 — Resolve context and extract the graph manifest
 
 Resolve: the spec's `spec_path`, its `diff_range` (e.g. `main...HEAD`),
 `<repo>` (the target repo/worktree), the spec's `spec_id` (e.g. `SPEC-048`),
-and the evidence directory.
+the evidence directory, and `<evidence_dir>` with the diff hash from the section
+above. (If the evidence directory is outside `<repo>`, it cannot appear in the
+diff: use the folder name `evidence` for `<evidence_dir>`, which excludes
+nothing.)
 
 Extract the graph manifest at the diff range's new side (the ref/worktree
 state the range diffs *to* — manifest line numbers must match that side):
@@ -141,7 +187,7 @@ artifact and the generator's input.
 
 ## Step 3 — Dispatch asbuilt-generator (fresh, cold)
 
-Dispatch **asbuilt-generator** (`${CLAUDE_PLUGIN_ROOT}/agents/asbuilt-generator/AGENT.md`)
+Dispatch **asbuilt-generator** (`speculator:asbuilt-generator:asbuilt-generator`)
 via the Agent tool as a fresh dispatch — no prior session context, no
 implementer reasoning, no existing legacy comprehension artifact in the
 prompt (the cold-read rule the agent enforces on its own side only works if
@@ -149,13 +195,15 @@ you don't hand it contaminated context on this side). Give it exactly:
 
 - `spec_path`
 - `diff_range`
-- `target_repo` (`<repo>`)
+- `target_repo` (`<repo>`) and `evidence_dir` (`<evidence_dir>`, which the agent
+  leaves out of every diff it reads)
 - `slice_json_path` (`evidence/asbuilt-slice.json`)
 - `bundle_dir` (the OKF skeleton bundle directory from Task 3, if one exists
   for this repo)
 - `output_path` (`evidence/asbuilt-artifact.yml`)
 
-The agent writes `evidence/asbuilt-artifact.yml`.
+The agent writes `evidence/asbuilt-artifact.yml` and ends its reply with
+`model: <id>`. Keep that ID for Step 6.
 
 ## Step 4 — Run mechanical checks; ONE re-dispatch on blocking failure
 
@@ -196,7 +244,7 @@ directly to Step 6 with this skill-authored file as `--judge`.
 ## Step 5 — Compose and dispatch the judge, verbatim audit trail first
 
 Compose the judge dispatch prompt: the input paths (`artifact_path`,
-`spec_path`, `diff_range`, `target_repo`, `mechanical_report_path` =
+`spec_path`, `diff_range`, `target_repo`, `evidence_dir`, `mechanical_report_path` =
 `evidence/asbuilt-mechanical.json`) plus the rubric band summaries — nothing
 else. **Before dispatching, save it verbatim to `evidence/judge-dispatch.md`**
 — save it verbatim, exactly as composed, with nothing added or removed after
@@ -205,17 +253,30 @@ and **no generator reasoning**, only file paths and rubric bands. Save it
 verbatim first; dispatch second — never the other order, so the audit record
 can never drift from what the judge actually saw.
 
-Then dispatch **asbuilt-judge** (`${CLAUDE_PLUGIN_ROOT}/agents/asbuilt-judge/AGENT.md`)
+**Clear earlier scores out of the folder the judge reads.** Delete any
+`evidence/gate-2c-asbuilt.yml`, `evidence/asbuilt-judge*.yml` and
+`evidence/asbuilt-human-review.yml` left by an earlier attempt: they hold a
+stamped threshold, a result, another judge's scores, or a decision about another
+artifact. (An unsettled score never reaches this step: see "Before Step 1".)
+
+Then dispatch **asbuilt-judge** (`speculator:asbuilt-judge:asbuilt-judge`)
 (fresh dispatch, same discipline as the generator). Its output →
-`evidence/asbuilt-judge.yml`.
+`evidence/asbuilt-judge.yml`. Its reply ends with `model: <id>`; keep that ID
+for Step 6.
 
 ## Step 6 — Assemble the evidence
 
 Read the threshold from `.claude/sdlc.local.md`'s `gates.comprehension.threshold`
-(default `7.0` if the key is absent) — **the invoker reads config; the
-agents never do.** This is the one step in this whole flow where config is
+(default `7.0` if the key is absent) and the minimum from
+`gates.comprehension.per_dimension_minimum` (default `5` if absent) — **the
+invoker reads config; the agents never do.** This is the one step in this whole flow where config is
 consulted at all, and it happens entirely on this side of the dispatch
 boundary.
+
+For `--generator-model` and `--judge-model`, record the resolved model ID each
+agent reported (e.g. `claude-sonnet-5-6`), never a family name or alias: scores
+from different versions are not comparable. If an agent reported none, record
+`unknown`. When Step 4 skipped the judge, record `none` for the judge.
 
 ```
 bun ${CLAUDE_PLUGIN_ROOT}/asbuilt/src/evidence.ts \
@@ -224,11 +285,12 @@ bun ${CLAUDE_PLUGIN_ROOT}/asbuilt/src/evidence.ts \
   --judge evidence/asbuilt-judge.yml \
   --spec-id <spec_id> \
   --diff-range <diff_range> \
+  --diff-sha <diff-hash> \
   --manifest <manifest-path> \
   --threshold <threshold-from-config> \
-  --per-dimension-minimum 5 \
-  --generator-model claude-sonnet \
-  --judge-model claude-sonnet \
+  --per-dimension-minimum <minimum-from-config> \
+  --generator-model <generator-model-id> \
+  --judge-model <judge-model-id> \
   --out evidence/gate-2c-asbuilt.yml
 ```
 
@@ -244,33 +306,94 @@ bun ${CLAUDE_PLUGIN_ROOT}/asbuilt/src/evidence.ts \
   --judge evidence/asbuilt-judge.yml \
   --spec-id <spec_id> \
   --diff-range <diff_range> \
+  --diff-sha <diff-hash> \
   --threshold <threshold-from-config> \
-  --per-dimension-minimum 5 \
-  --generator-model claude-sonnet \
-  --judge-model claude-sonnet \
+  --per-dimension-minimum <minimum-from-config> \
+  --generator-model <generator-model-id> \
+  --judge-model <judge-model-id> \
   --out evidence/gate-2c-asbuilt.yml
 ```
 
-Exit `0` means evidence was assembled (stdout reports `result=pass|fail` —
-this is the recorded state, not a claim about the run itself, since this
-gate is shadow-mode). Exit `2` means a contract error (a malformed judge
+Exit `0` means evidence was assembled; stdout reports
+`result=pass|fail|unsettled`. In a live run `pass` or `fail` is the Gate 2c
+verdict; in a shadow run it is only recorded. `unsettled` is not a verdict (see
+below).
+Exit `2` means a contract error (a malformed judge
 file, a blinding violation) — fix the judge file and re-run this step; do
 not hand-edit `gate-2c-asbuilt.yml` to work around an exit `2`.
 
-## Step 7 — Additive guarantee
+**A veto is final.** A mechanical block, a blocking flag, or any dimension below
+the minimum gives `result=fail` whatever the overall score. It never triggers
+repeat judging, and the assembler refuses `--judge-reruns` and `--human-review`
+for it. Report the fail.
+
+**Borderline scores (median-of-3).** With no veto, an overall within 0.7 of the
+threshold (6.3–7.7 at the default 7.0) gives `result=unsettled` and prints
+`borderline=true`: one judge run cannot settle it, whether it is above or below
+the bar. The gate stays closed until you settle it in one of two ways.
+
+*Either* judge twice more:
+
+1. Make three separate private directories with `mktemp -d`, outside the repo.
+   **Move** `evidence/asbuilt-judge.yml` into the first and **delete**
+   `evidence/gate-2c-asbuilt.yml`, so no score, threshold or result is left where
+   the next judges read.
+2. Dispatch **asbuilt-judge** twice, in parallel, with the prompt saved in
+   `evidence/judge-dispatch.md` and only the output path changed: one file in the
+   second directory, one in the third. Name neither the first directory nor the
+   other judge's. Do not tell the judges why. The artifact stays the same; do not
+   re-run the generator.
+3. When **both** have finished, move the three files to
+   `evidence/asbuilt-judge.yml`, `evidence/asbuilt-judge-2.yml` and
+   `evidence/asbuilt-judge-3.yml`.
+4. Re-run the same `evidence.ts` command with
+   `--judge-reruns evidence/asbuilt-judge-2.yml,evidence/asbuilt-judge-3.yml`
+   added. The median overall decides, unless any run has a dimension below the
+   minimum or a blocking flag: that forces `fail`. When runs share the median
+   overall, the lowest run number supplies the recorded scores. Every run's
+   scores and flags are recorded.
+
+If a dispatch fails, move run 1's file back, re-run the Step 6 command to restore
+the `unsettled` record, and report the gate as not settled.
+
+*Or*, in an interactive session only, have a person decide. Ask with
+`AskUserQuestion`: name the artifact path, the single-run score and the
+threshold, and offer pass, fail, or judge twice more. Ask for their reason. Write
+their answer to `evidence/asbuilt-human-review.yml` with exactly these keys, and
+re-run the same command with
+`--human-review evidence/asbuilt-human-review.yml` added:
+
+```yaml
+reviewer: <the person who answered>
+decision: pass | fail
+reason: <their reason>
+artifact_sha256: <shasum -a 256 of evidence/asbuilt-artifact.yml>
+```
+
+The decision becomes the result in both directions and is recorded under
+`borderline.human_review`. The assembler refuses a review of any other artifact
+text; ask again rather than editing the hash.
+
+**No agent may write a human review without that answer, and headless runs may
+not use this route at all.** If a headless run cannot judge twice more, leave
+`result: unsettled`, commit it, and stop with instructions.
+
+## Step 7 — What this skill writes
 
 This skill touches **only**:
 
-- `evidence/asbuilt-*` (slice, artifact, mechanical report)
+- `evidence/asbuilt-*` (slice, artifact, mechanical report, judge runs, human review)
 - `evidence/asbuilt-manifest.json` (when the target is the spec worktree)
 - `evidence/judge-dispatch.md`
 - `evidence/gate-2c-asbuilt.yml`
 
 It never writes to plugin files, never modifies the spec or the code under
-review, and never touches any other gate's evidence file (in particular, it
-never writes or reads `evidence/gate-2c-comprehension.yml`, the live gate's
-evidence — that file belongs to a different scorer entirely). Shadow means
-shadow: this gate observes and records without affecting anything else.
+review, and never touches any other gate's evidence file. In particular, it
+never writes or reads `evidence/gate-2c-comprehension.yml`, which belongs to the
+legacy scorer.
+
+What the run *decides* depends on the case above: live, its result is the
+Gate 2c verdict; shadow, it observes and records without affecting any gate.
 
 ## Backfill mode (Phase 3.5)
 
@@ -393,13 +516,14 @@ second, and so on. This is the same "one file set per batch" convention
 
 ## Gate 3 consumption
 
-This shadow gate's evidence is also handed to the Gate 3 code-review
+This gate's evidence is also handed to the Gate 3 code-review
 dispatch (SPEC-050, R4/AC6) as background context, alongside the code
 review's own inputs — not as a substitute for the reviewer's own reading of
-the diff. The Gate 3 reviewer dispatch receives two evidence-file paths as
+the diff. `skills/sdlc-run/references/phase-review.md` does the hand-off. The
+Gate 3 reviewer dispatch receives two evidence-file paths as
 preamble:
 
-- `evidence/gate-2c-asbuilt.yml` — the assembled shadow-gate evidence (mode,
+- `evidence/gate-2c-asbuilt.yml` — the assembled gate evidence (mode,
   dimensions, overall, flags).
 - `evidence/asbuilt-artifact.yml` — the generator's comprehension artifact
   itself (the per-AC `comprehension_entries` and their `code_locations`

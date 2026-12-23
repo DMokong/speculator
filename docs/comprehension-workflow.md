@@ -46,13 +46,13 @@ Full structural coverage from minute one: every file gets a concept with `enrich
 
 ### 2. Audit loop (per batch of ~5–10 concepts, grouped thematically)
 
-1. **Generate** — dispatch the plugin `asbuilt-generator` agent with the backfill
+1. **Generate** — dispatch the `speculator:asbuilt-generator:asbuilt-generator` agent with the backfill
    instruction from SKILL.md (no spec, `diff_range HEAD...HEAD`, the manifest as the
    citation universe, the batch's concept list). It writes a comprehension artifact:
    one entry + one enrichment draft per concept.
 2. **Check** — `bun <plugin>/asbuilt/src/check.ts --manifest <m> --artifact <a> --target <repo> --diff-range HEAD...HEAD`.
    Fabricated symbols and out-of-span line citations **block here**, before any judgment.
-3. **Judge** — dispatch the blinded plugin `asbuilt-judge` with the accuracy-only backfill
+3. **Judge** — dispatch the blinded `speculator:asbuilt-judge:asbuilt-judge` with the accuracy-only backfill
    preamble. It never sees the threshold and never stamps a result.
 4. **Stamp** — `bun <plugin>/asbuilt/src/evidence.ts ... --threshold 7 --per-dimension-minimum 5 --out <evidence.yml>`.
    The invoker computes pass/fail from the judge's integers. (In gate mode the threshold
@@ -122,8 +122,10 @@ From then on:
 
 **Borderline policy (measured, 2026-07-05):** a single-run overall score inside **6.3–7.7**
 is not a settled verdict — band-edge test-retest sigma is 0.343, and the one artifact
-measured at 6.8/fail retested 7.3–8.3 across five reps. Re-dispatch median-of-3 or get human
-review before acting on a near-bar result. See `rubrics/comprehension.md` § Measured
+measured at 6.8/fail retested 7.3–8.3 across five reps. The gate skills re-dispatch for a
+median-of-3 (or ask for human review) whenever the overall is within 0.7 of the threshold, and
+record `result: unsettled` until then. A dimension below the minimum or a blocking flag in any
+run is a final fail. See `rubrics/comprehension.md` § Measured
 reliability record.
 
 ## Keeping everything fresh: OKF bundle, graph, and visualize sheet

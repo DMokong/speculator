@@ -75,7 +75,7 @@ skill isn't necessarily running from inside the plugin's own directory.
 
 ## Step 2 — Dispatch `quiz-generator` (fresh, cold)
 
-Dispatch the `quiz-generator` agent with the scope-appropriate inputs from
+Dispatch the `speculator:quiz-generator:quiz-generator` agent with the scope-appropriate inputs from
 Step 1 (slice JSON + optional artifact for `pr-diff`; sampled concepts JSON
 for `codebase`), the resolved citation universe, an optional
 `.claude/asbuilt-quiz.local.md` category config if present, and
@@ -96,7 +96,7 @@ fall back to unverified candidates.
 
 ## Step 4 — Dispatch `quiz-verifier` (blinded)
 
-Dispatch the `quiz-verifier` agent with `checked.json`'s `valid` array and
+Dispatch the `speculator:quiz-verifier:quiz-verifier` agent with `checked.json`'s `valid` array and
 the same source material the generator read (diff/slice, or sampled
 concepts) — **never** the generator's own dispatch prompt or reasoning. One
 dispatch covers the whole surviving pool (mirrors `asbuilt-judge`'s

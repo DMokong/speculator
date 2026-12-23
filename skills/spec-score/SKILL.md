@@ -34,7 +34,7 @@ You are helping the user run the spec quality gate on a specification.
 
    Also extract from the **spec's** YAML frontmatter (not the config): the `domain:` field, if declared (bias-safe — it contains no thresholds). Pass it inline in step 3 so the scorer can apply the split-layout subset-read rule from `${CLAUDE_PLUGIN_ROOT}/lib/system-spec-layout.md` without reading the config.
 
-3. **Invoke the spec-scorer agent**: Launch the `spec-scorer` agent (from this plugin's `agents/` directory) with:
+3. **Invoke the spec-scorer agent**: Launch the `speculator:spec-scorer:spec-scorer` agent with:
    - The spec file path
    - The scoring weights, dimension minimum, and risk-signal keyword list (if configured), written inline in the dispatch prompt (the values extracted in step 2)
    - The resolved `system_spec_path` (`{spec_dir}/SYSTEM-SPEC.md`), written inline — the scorer must not read the config to derive it

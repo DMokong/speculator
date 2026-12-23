@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.22.0 — Opus/Sonnet 5.6 readiness: every judge blinded, borderline scores settled (2026-12-24)
+
+No threshold, spot-check or blinding rule is relaxed in this release.
+
+**Read this first: Sonnet 5.6 scores lower.** The agents use the `sonnet` alias, which now resolves to 5.6. On the same fixed specs, with the same production rubric, `claude-sonnet-5-6` at high effort scored 1.8-1.9 points below `claude-sonnet-4-6` (means 4.14 / 5.60 / 5.70, previously 5.98 / 7.46 / 7.62). Two of those three specs used to average above the 7.0 Gate 1 bar and now fall below it. Control runs put this on the model: Sonnet 4.6 run today still scores 5.26 / 7.52 / 7.68, Sonnet 5.6 at medium effort scores within 0.16 of high, and Opus 5.6 scores within 0.20 of Sonnet 5.6. See `benchmarks/results/test-retest-sigma-5-6-controls.md`. Thresholds are unchanged; do not compare scores across models.
+
+**Scorer noise re-measured** (`benchmarks/results/test-retest-sigma-sonnet-5-6.yml`; the 4.6 file is kept). Overall sigma is 0.152 / 0.187 / 0.255 / 0.217, previously 0.856 / 0.241 / 0.179 / no data. The fourth spec is byte-identical to the third. Full-auto (8.3) clears guided (7.0) by 5.1 sigmas on 5.6; on the 4.6 data it was 1.5. The 0.2 step between 8.3 and 8.5 is within noise, as it was before. No fixed spec scored near 8.3, so noise at that level is not measured.
+
+**Gates 2a, 2b and legacy 2c are now blinded like Gate 1.** Their scorers used to read the threshold they were graded against. The dispatcher now passes weights and the per-dimension minimum inline, withholds the config path and threshold, and stamps `threshold` and `result` itself.
+
+**Borderline Gate 2c scores are settled.** `rubrics/comprehension.md` required a median-of-3 or human review near the bar, and nothing implemented it. Both modes now do, for any overall within 0.7 of the threshold. Until settled, the evidence says `result: unsettled`, which every reader treats as not passed, so an interrupted run cannot resume past the gate. A `borderline:` record holds every run's scores and any human decision. The median settles only the overall score: a dimension below the minimum or a blocking flag in any run is a final `fail`, and a first run with one is never repeated. `asbuilt/src/evidence.ts` gains `--judge-reruns` and `--human-review`, and `verify-evidence.sh` checks the record.
+
+**Gate 3 receives the Gate 2c evidence.** The code reviewer was promised it and never got it, and as-built evidence was ignored. Whichever file applies is now passed, as claims to verify.
+
+**Fixes**
+- The Gate 2c generator, judge and scorer leave the spec's evidence folder out of every diff they read. Committed evidence could show them an earlier run's scores and the threshold.
+- A resumed Gate 2c run settles the recorded borderline score. It starts over only when the diff or the artifact changed. An older in-band `pass` with no record counts as unsettled.
+- `evidence.ts` requires `--diff-sha`, and ties a human review to the artifact it was about.
+- Autonomy defaults are 8.5 / 8.3 everywhere. `sdlc-run`, `sdlc` and the README still used 8.0 / 7.8 when a config had no `run:` block, so such projects now need a higher score for Full Auto.
+- `asbuilt-gate` says plainly that with `mode: asbuilt` it is the live Gate 2c. It used to say it never affects it.
+- `asbuilt-gate` uses the configured `per_dimension_minimum`. It always used 5. `evidence.ts` refuses a threshold or minimum that is not a number; it used to treat one as no bar at all.
+- `evidence.ts` stamps `fail` when there are blocking flags. It could stamp `pass`, which Gate 4 then rejected.
+- `verify-evidence.sh` checks `gate-2c-asbuilt.yml` in `mode: asbuilt` even when a legacy Gate 2c file is also present.
+- `asbuilt-gate` records the resolved model ID each agent reports, not `claude-sonnet`.
+- `eval-authoring` runs the guided review before scoring, as its text always claimed.
+- Scorers, the as-built judge, `code-reviewer` and `quiz-verifier` set `effort: high`.
+- Skills dispatch this plugin's agents by scoped name (`speculator:spec-scorer:spec-scorer`).
+- Benchmarks: a versioned label (`sonnet-4-6`) now runs that version. It used to pass the bare alias, so new runs labelled 4.6 would have run 5.6. The default matrix gains four 5.6 targets.
+
 ## 2.21.3 — Pre-commit gate warning stops naming finished specs (2026-10-07)
 
 v2.21.2 made the Gate 1 pre-commit warning visible for the first time, which exposed that it was wrong: on a project with 55 specs it named 12, none of them open.

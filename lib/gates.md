@@ -55,6 +55,8 @@ Gate 2c has two dispatch modes, selected by `gates.comprehension.mode` in `.clau
 
 `mode: asbuilt` dispatches `skills/asbuilt-gate/SKILL.md` instead, which orchestrates the ported `asbuilt/` toolchain (deterministic code-graph extraction + mechanical citation checks) and the `asbuilt-generator`/`asbuilt-judge` agent pair against `rubrics/comprehension.md`'s As-Built mode section. The invoking skill reads the threshold from config and stamps `result` itself (blinded-judge discipline — see that skill's Step 6); the evidence file `gate-2c-asbuilt.yml` satisfies this row when `result: pass`.
 
+**Borderline scores (both modes).** `result: unsettled` marks an overall within 0.7 of the threshold that no median-of-3 or human review has settled. It is not a pass: only `result: pass` satisfies the row, and a `pass` inside that band with no `borderline:` record (evidence from before v2.22.0) counts as unsettled. `/sdlc gate comprehension` settles either; it re-uses the recorded run while the diff is unchanged and starts over when it is not. A human review must come from a person through `AskUserQuestion`, never from a headless run. The `borderline:` record (schema: `rubrics/comprehension.md`) holds every run's scores. A dimension below the minimum or a blocking flag in any run is a `fail` that neither route can lift.
+
 Asbuilt-mode touchpoints: `skills/asbuilt-gate/SKILL.md`, `agents/asbuilt-generator/AGENT.md`, `agents/asbuilt-judge/AGENT.md`, the `asbuilt/` package, and `rubrics/comprehension.md`'s As-Built mode section.
 
 ### Display convention for disabled and risk-bound-out opt-in gates
@@ -64,7 +66,9 @@ Asbuilt-mode touchpoints: `skills/asbuilt-gate/SKILL.md`, `agents/asbuilt-genera
 
 ### Blinding scope (which judges see thresholds)
 
-**Gate 1 (spec-scorer) is currently the only blinded judge**: it receives weights, dimension minimum, risk signals, and the resolved SYSTEM-SPEC.md path inline — never the config path or any threshold — and the invoking skill stamps `threshold`/`result` post-dispatch. The Gate 2a/2b/2c judges (eval-intent-scorer, eval-quality-scorer, comprehension-scorer) still receive the project config path and read their own thresholds; extending invoker-stamping to them is a known follow-up, not an accident of omission.
+**Every scored gate's judge is blinded** (Gates 1, 2a, 2b, and 2c in both modes). Each judge receives its weights and per-dimension minimum inline (the as-built judge receives neither) — never the project config path or any threshold — and is told to skip its rubric's invoker-only sections. The invoking skill stamps `threshold` and `result` post-dispatch. Before any re-dispatch it removes that gate's earlier stamped evidence from the evidence folder (Gate 1 may blank the two fields instead). For a borderline Gate 2c repeat it also moves run 1's scores out of the folder and gives each repeat judge its own output directory.
+
+What enforces this for Gate 2c: earlier scores are not on disk where the judges are sent, and every diff command given to the generator, judges and scorer excludes the spec's evidence folder, so committed scores do not appear in the diff. What does not: these agents have a shell, so reading git history for old evidence is forbidden by their instructions, not made impossible. A new scored gate must follow the same pattern.
 
 ## Touchpoints when adding a gate
 

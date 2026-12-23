@@ -40,6 +40,26 @@ benchmark:
       model: sonnet-4-6
       process: superpowers
 
+    - id: cc-vanilla-opus-5-6
+      harness: claude-code
+      model: opus-5-6
+      process: vanilla
+
+    - id: cc-vanilla-sonnet-5-6
+      harness: claude-code
+      model: sonnet-5-6
+      process: vanilla
+
+    - id: cc-sp-opus-5-6
+      harness: claude-code
+      model: opus-5-6
+      process: superpowers
+
+    - id: cc-sp-sonnet-5-6
+      harness: claude-code
+      model: sonnet-5-6
+      process: superpowers
+
     - id: copilot-vanilla-gpt41
       harness: copilot-cli
       model: gpt-4.1

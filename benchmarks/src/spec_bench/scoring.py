@@ -27,18 +27,20 @@ def _resolve_claude_bin() -> str:
     return "claude"  # Last resort
 
 
-# Map matrix model IDs to Claude CLI model identifiers
-_CLAUDE_MODEL_MAP = {
-    "sonnet-4-6": "sonnet",
-    "opus-4-6": "opus",
-    "sonnet": "sonnet",
-    "opus": "opus",
-}
+_VERSIONED_CLAUDE_LABEL = re.compile(r"(sonnet|opus|haiku|fable)-[0-9]")
 
 
 def _map_claude_model(model_id: str) -> str:
-    """Map a matrix model ID to a Claude CLI model identifier."""
-    return _CLAUDE_MODEL_MAP.get(model_id, model_id)
+    """Map a matrix model ID to a Claude CLI model identifier.
+
+    A versioned label (sonnet-4-6) must run that version, so it becomes the
+    full model ID (claude-sonnet-4-6). Bare aliases (sonnet) and full IDs pass
+    through: an alias floats to whatever the CLI currently resolves it to.
+    Keep in step with the case statement in adapters/claude-code.sh.
+    """
+    if _VERSIONED_CLAUDE_LABEL.match(model_id):
+        return f"claude-{model_id}"
+    return model_id
 
 from .config import (
     DEFAULT_SCORER_MODEL,
@@ -343,6 +345,7 @@ def score_spec(
     version: int = 0,
     model: str = DEFAULT_SCORER_MODEL,
     rubric_source: str = "inline",
+    effort: Optional[str] = None,
 ) -> dict:
     """Score a spec using the Speculator rubric via `claude -p`.
 
@@ -355,10 +358,11 @@ def score_spec(
                recorded scorer model is not operator-environment-dependent.
         rubric_source: 'inline' (simplified benchmark prompt) or 'production'
                (shipped judge rubric from <repo-root>/rubrics/spec-quality.md).
+        effort: Effort level passed via --effort. None leaves the CLI default.
 
     Returns:
         Parsed scorecard dict with 'scores' and 'flags' keys, plus a 'scorer'
-        provenance block ({model, rubric_source, tokens_in, tokens_out}).
+        provenance block ({model, effort, rubric_source, tokens_in, tokens_out}).
 
     Raises:
         RuntimeError: If the subprocess exits non-zero.
@@ -367,9 +371,7 @@ def score_spec(
     prompt = _build_scoring_prompt(spec_content, rubric_source=rubric_source)
 
     # Resolve the model BEFORE the call so provenance records the value that
-    # was actually passed to --model. Alias forms (e.g. sonnet-4-6) map to
-    # floating CLI aliases — recording the pre-map value would assert a model
-    # ID the CLI never ran.
+    # was actually passed to --model, not the matrix label.
     cli_model = _map_claude_model(model)
 
     result = subprocess.run(
@@ -378,6 +380,7 @@ def score_spec(
             "-p", prompt,
             "--dangerously-skip-permissions",
             "--model", cli_model,
+            *(["--effort", effort] if effort else []),
             "--output-format", "json",
         ],
         capture_output=True,
@@ -401,6 +404,7 @@ def score_spec(
     # per-tier pricing stays possible.
     scorecard["scorer"] = {
         "model": cli_model,
+        "effort": effort,
         "rubric_source": rubric_source,
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,

@@ -6,18 +6,23 @@ pinned scorer model, then reports per-dimension and overall standard deviation.
 This isolates pure scorer variance (the specs never change), unlike the
 3-round benchmark data where each round scored a freshly generated spec.
 
-Motivation (2026-06-12 review): the trust ladder resolves 0.2-point
-distinctions (full_auto 7.8 vs self_improvement 8.0) on a single-dispatch
-judge whose test-retest sigma had never been measured. If measured sigma
-exceeds the band gap, the bands need resizing (raise run.full_auto_threshold).
+Motivation (2026-06-12 review): the trust ladder resolves small distinctions
+(full_auto 8.3 vs self_improvement 8.5) on a single-dispatch judge, so its
+test-retest sigma has to be known. The study reports; it never changes a
+threshold.
 
-Usage: uv run python scripts/sigma_study.py [--reps 5] [--out results/test-retest-sigma.yml]
+Each result file belongs to one scorer model. Write a new file for a new model
+and keep the old one: results/test-retest-sigma.yml is claude-sonnet-4-6.
+
+Usage: uv run python scripts/sigma_study.py --out results/<new-file>.yml
+           [--model claude-sonnet-5-6] [--effort high] [--reps 5] [--jobs 6]
 """
 
 import argparse
 import statistics
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -37,15 +42,37 @@ FIXED_SPECS = [
     BENCH_DIR / "runs/bench-2026-03-28-001/specs/cc-vanilla-sonnet/spec-improved.md",
 ]
 
-SCORER_MODEL = "claude-sonnet-4-6"
-BAND_GAP = 0.2  # self_improvement_trigger (8.0) - full_auto_threshold (7.8)
+BAND_GAP = 0.2  # self_improvement_trigger (8.5) - full_auto_threshold (8.3)
+AUTONOMY_MARGIN = 1.3  # full_auto_threshold (8.3) - guided_threshold (7.0)
+MAX_JOBS = 6
+
+
+def score_once(spec: Path, rep: int, model: str, effort: str, workdir: Path):
+    """Return the scores of one dispatch, or None if it failed."""
+    label = f"{spec.parent.name}/{spec.stem}"
+    try:
+        result = score_spec(
+            spec, workdir / f"{spec.stem}-{rep}", version=rep,
+            model=model, rubric_source="production", effort=effort,
+        )
+    except Exception as e:  # noqa: BLE001 — record and continue; partial data is still data
+        print(f"{label} rep {rep + 1} failed: {str(e)[:300]}", flush=True)
+        return None
+    print(f"{label} rep {rep + 1} overall: {result['scores'].get('overall')}", flush=True)
+    return result["scores"]
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--reps", type=int, default=5)
-    ap.add_argument("--out", default=str(BENCH_DIR / "results/test-retest-sigma.yml"))
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--model", default="claude-sonnet-5-6")
+    ap.add_argument("--effort", default="high", help="matches agents/spec-scorer frontmatter")
+    ap.add_argument("--jobs", type=int, default=MAX_JOBS, choices=range(1, MAX_JOBS + 1))
     args = ap.parse_args()
+    if Path(args.out).exists():
+        print(f"refusing to overwrite {args.out}", file=sys.stderr)
+        return 1
 
     specs = [p for p in FIXED_SPECS if p.is_file()]
     if not specs:
@@ -53,22 +80,17 @@ def main() -> int:
         return 1
 
     study = {}
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(args.jobs) as pool:
+        futures = {
+            spec: [
+                pool.submit(score_once, spec, rep, args.model, args.effort, Path(td))
+                for rep in range(args.reps)
+            ]
+            for spec in specs
+        }
         for spec in specs:
             label = spec.parent.name + "/" + spec.stem
-            runs = []
-            for rep in range(args.reps):
-                print(f"scoring {label} rep {rep + 1}/{args.reps} ...", flush=True)
-                try:
-                    result = score_spec(
-                        spec, Path(td), version=rep,
-                        model=SCORER_MODEL, rubric_source="production",
-                    )
-                except Exception as e:  # noqa: BLE001 — record and continue; partial data is still data
-                    print(f"  rep {rep + 1} failed: {e}", flush=True)
-                    continue
-                runs.append(result["scores"])
-                print(f"  overall: {result['scores'].get('overall')}", flush=True)
+            runs = [r for r in (f.result() for f in futures[spec]) if r is not None]
             if len(runs) < 2:
                 study[label] = {"error": f"only {len(runs)} successful reps"}
                 continue
@@ -90,17 +112,24 @@ def main() -> int:
         if isinstance(e, dict) and e.get("scores", {}).get("overall", {}).get("sigma") is not None
     ]
     summary = {
-        "scorer_model": SCORER_MODEL,
+        "scorer_model": args.model,
+        "scorer_effort": args.effort,
         "rubric_source": "production",
         "reps_per_spec": args.reps,
         "overall_sigma_per_spec": overall_sigmas,
         "overall_sigma_max": max(overall_sigmas) if overall_sigmas else None,
         "trust_ladder_band_gap": BAND_GAP,
         "band_gap_exceeded": (max(overall_sigmas) > BAND_GAP) if overall_sigmas else None,
+        "autonomy_margin": AUTONOMY_MARGIN,
+        "autonomy_margin_in_sigmas": (
+            round(AUTONOMY_MARGIN / max(overall_sigmas), 1)
+            if overall_sigmas and max(overall_sigmas) > 0 else None
+        ),
         "interpretation": (
-            "If overall_sigma_max > trust_ladder_band_gap, the full_auto (7.8) vs "
-            "self_improvement (8.0) distinction is within scorer noise — widen the gap "
-            "via run.full_auto_threshold in .claude/sdlc.local.md."
+            "band_gap is self_improvement_trigger (8.5) - full_auto_threshold (8.3); "
+            "autonomy_margin is full_auto_threshold (8.3) - guided_threshold (7.0). "
+            "If overall_sigma_max > trust_ladder_band_gap, a single score cannot "
+            "tell the 8.3 and 8.5 bands apart."
         ),
     }
 

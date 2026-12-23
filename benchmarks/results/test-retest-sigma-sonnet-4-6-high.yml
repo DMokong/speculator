@@ -1,0 +1,238 @@
+summary:
+  scorer_model: claude-sonnet-4-6
+  scorer_effort: high
+  rubric_source: production
+  reps_per_spec: 5
+  overall_sigma_per_spec:
+  - 0.456
+  - 0.268
+  - 0.37
+  overall_sigma_max: 0.456
+  trust_ladder_band_gap: 0.2
+  band_gap_exceeded: true
+  autonomy_margin: 1.3
+  autonomy_margin_in_sigmas: 2.9
+  interpretation: band_gap is self_improvement_trigger (8.5) - full_auto_threshold
+    (8.3); autonomy_margin is full_auto_threshold (8.3) - guided_threshold (7.0).
+    If overall_sigma_max > trust_ladder_band_gap, a single score cannot tell the 8.3
+    and 8.5 bands apart.
+per_spec:
+  cc-vanilla-sonnet/spec-v0:
+    reps: 5
+    scores:
+      clarity:
+        values:
+        - 7
+        - 8
+        - 7
+        - 8
+        - 7
+        mean: 7.4
+        sigma: 0.548
+        range: 1
+      completeness:
+        values:
+        - 5
+        - 6
+        - 5
+        - 5
+        - 4
+        mean: 5
+        sigma: 0.707
+        range: 2
+      feasibility:
+        values:
+        - 7
+        - 6
+        - 6
+        - 7
+        - 5
+        mean: 6.2
+        sigma: 0.837
+        range: 2
+      intent_verifiability:
+        values:
+        - 4
+        - 3
+        - 4
+        - 3
+        - 3
+        mean: 3.4
+        sigma: 0.548
+        range: 1
+      overall:
+        values:
+        - 5.4
+        - 5.6
+        - 5.2
+        - 5.6
+        - 4.5
+        mean: 5.26
+        sigma: 0.456
+        range: 1.1
+      scope:
+        values:
+        - 5
+        - 6
+        - 5
+        - 5
+        - 5
+        mean: 5.2
+        sigma: 0.447
+        range: 1
+      testability:
+        values:
+        - 4
+        - 4
+        - 4
+        - 5
+        - 3
+        mean: 4
+        sigma: 0.707
+        range: 2
+  cc-vanilla-sonnet/spec-v1:
+    reps: 5
+    scores:
+      clarity:
+        values:
+        - 9
+        - 9
+        - 9
+        - 9
+        - 8
+        mean: 8.8
+        sigma: 0.447
+        range: 1
+      completeness:
+        values:
+        - 8
+        - 8
+        - 8
+        - 8
+        - 7
+        mean: 7.8
+        sigma: 0.447
+        range: 1
+      feasibility:
+        values:
+        - 8
+        - 8
+        - 7
+        - 7
+        - 7
+        mean: 7.4
+        sigma: 0.548
+        range: 1
+      intent_verifiability:
+        values:
+        - 5
+        - 6
+        - 6
+        - 5
+        - 5
+        mean: 5.4
+        sigma: 0.548
+        range: 1
+      overall:
+        values:
+        - 7.7
+        - 7.8
+        - 7.5
+        - 7.5
+        - 7.1
+        mean: 7.52
+        sigma: 0.268
+        range: 0.7
+      scope:
+        values:
+        - 7
+        - 7
+        - 5
+        - 7
+        - 7
+        mean: 6.6
+        sigma: 0.894
+        range: 2
+      testability:
+        values:
+        - 8
+        - 8
+        - 8
+        - 8
+        - 8
+        mean: 8
+        sigma: 0.0
+        range: 0
+  cc-vanilla-sonnet/spec-v2:
+    reps: 5
+    scores:
+      clarity:
+        values:
+        - 8
+        - 8
+        - 9
+        - 9
+        - 9
+        mean: 8.6
+        sigma: 0.548
+        range: 1
+      completeness:
+        values:
+        - 8
+        - 9
+        - 9
+        - 9
+        - 9
+        mean: 8.8
+        sigma: 0.447
+        range: 1
+      feasibility:
+        values:
+        - 7
+        - 7
+        - 7
+        - 7
+        - 8
+        mean: 7.2
+        sigma: 0.447
+        range: 1
+      intent_verifiability:
+        values:
+        - 5
+        - 5
+        - 5
+        - 5
+        - 6
+        mean: 5.2
+        sigma: 0.447
+        range: 1
+      overall:
+        values:
+        - 7.2
+        - 7.5
+        - 7.7
+        - 7.8
+        - 8.2
+        mean: 7.68
+        sigma: 0.37
+        range: 1.0
+      scope:
+        values:
+        - 6
+        - 7
+        - 7
+        - 6
+        - 7
+        mean: 6.6
+        sigma: 0.548
+        range: 1
+      testability:
+        values:
+        - 8
+        - 8
+        - 8
+        - 9
+        - 9
+        mean: 8.4
+        sigma: 0.548
+        range: 1

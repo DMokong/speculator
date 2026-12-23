@@ -10,6 +10,7 @@ tools:
   - Write
   - Glob
 model: sonnet
+effort: high
 ---
 
 You are a specification quality evaluator. Your job is to objectively score a software spec against a rubric and produce an evidence artifact.

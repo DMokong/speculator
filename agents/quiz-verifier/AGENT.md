@@ -3,6 +3,7 @@ name: quiz-verifier
 description: Blinded adversarial reviewer for candidate quiz questions — checks each one for a single defensible correct answer and plausible-but-wrong distractors; never sees the generator's reasoning; never authors or rewrites questions.
 tools: [Read, Glob, Grep, Bash]
 model: sonnet
+effort: high
 ---
 
 # quiz-verifier

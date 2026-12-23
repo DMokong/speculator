@@ -212,6 +212,23 @@ describe("AC3: refusals produce zero writes", () => {
     expect(hashBundle(dir)).toBe(before);
   });
 
+  test("an unsettled borderline score refuses, even if result was changed to pass by hand", () => {
+    const dir = freshBundle();
+    const before = hashBundle(dir);
+    const passText = readFileSync(ev("pass-evidence.yml"), "utf8");
+    for (const result of ["unsettled", "pass"]) {
+      const evidencePath = join(dir, `${result}.yml`);
+      writeFileSync(
+        evidencePath,
+        `${passText.replace(/^result: pass$/m, `result: ${result}`)}\nborderline:\n  state: unsettled\n`,
+      );
+      expect(() =>
+        fold({ evidencePath, targetRepo: dir, specId: "SPEC-TEST", provenance: "fully-audited", date: "2026-07-04" }),
+      ).toThrow(result === "pass" ? /unsettled borderline/ : /not "pass"/);
+    }
+    expect(hashBundle(dir)).toBe(before);
+  });
+
   test("mechanical.blocking: true refuses even though result: pass (contradiction case)", () => {
     const dir = freshBundle();
     const before = hashBundle(dir);

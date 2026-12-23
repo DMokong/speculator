@@ -51,7 +51,7 @@ This skill has two modes:
 
 6. **Process each spec sequentially**: For each spec in chronological order:
    - Tell the user: `"Compacting {spec-id}: {title}..."`
-   - Invoke the `spec-compactor` agent from `${CLAUDE_PLUGIN_ROOT}/agents/spec-compactor/AGENT.md` with:
+   - Invoke the `speculator:spec-compactor:spec-compactor` agent with:
      - `spec_path`: absolute path to the spec file
      - `system_spec_path`: `{spec_dir}/SYSTEM-SPEC.md`
    - The agent detects the layout itself (per `lib/system-spec-layout.md`) and merges the spec's behaviors with provenance trails — into SYSTEM-SPEC.md (single-file) or into `SYSTEM-SPEC-<domain>.md` plus the index's Domains-table row (split; behavior entries never land in the index)
@@ -105,7 +105,7 @@ This skill has two modes:
      - **Interactive** (a human invoked `/spec compact`): prompt the author to choose an existing domain or create a new one — list the existing domains from the index's Domains table — and write the choice into the spec's frontmatter before proceeding.
      - **Autonomous** (invoked from a pipeline with no human to prompt): halt compaction and escalate with the existing domains, e.g. `"Compaction halted: no domain: declared in spec frontmatter — existing domains: {list}. Add domain: <name> to the spec and re-run /spec compact {spec-name}."` Write nothing.
 
-5. **Invoke the spec-compactor agent**: Launch the `spec-compactor` agent from `${CLAUDE_PLUGIN_ROOT}/agents/spec-compactor/AGENT.md` with:
+5. **Invoke the spec-compactor agent**: Launch the `speculator:spec-compactor:spec-compactor` agent with:
    - `spec_path`: absolute path to the spec file
    - `system_spec_path`: `{spec_dir}/SYSTEM-SPEC.md`
 

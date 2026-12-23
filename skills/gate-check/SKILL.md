@@ -38,7 +38,7 @@ You are helping the user verify or run a quality gate for a specification.
    - Gate 2: `gate-2-quality.yml` with all required checks passing
    - Gate 2a: `gate-2a-eval-intent.yml` with `result: pass` or `result: override-pass` (only checked if the gate is active for this spec: `gates.eval-intent.enabled: true` AND, when `risk_levels:` is present on the block, the spec's risk_level is in that list — see `lib/gates.md` "Risk-level binding")
    - Gate 2b: `gate-2b-eval-quality.yml` with `result: pass` (only checked if the gate is active for this spec — same `gates.eval-quality.enabled` + `risk_levels` predicate)
-   - Gate 2c: `gate-2c-comprehension.yml` with `result: pass` (only checked if the gate is active for this spec — same `gates.comprehension.enabled` + `risk_levels` predicate)
+   - Gate 2c: `gate-2c-comprehension.yml` (or `gate-2c-asbuilt.yml` when `mode: asbuilt`) with `result: pass` (only checked if the gate is active for this spec — same `gates.comprehension.enabled` + `risk_levels` predicate)
    - Gate 3: `gate-3-review.yml` with approval recorded
    - Gate 4: `gate-4-summary.yml` with all required gates listed as passed and all opt-in gates active for this spec (2a/2b/2c per `gates.*.enabled` + `risk_levels` in `.claude/sdlc.local.md`) passed (disabled opt-in gates report `n/a`; enabled-but-risk-bound-out gates report `n/a` with a risk-binding rationale)
 
@@ -46,8 +46,8 @@ You are helping the user verify or run a quality gate for a specification.
    - Gate 1 missing → suggest `/sdlc score`
    - Gate 2 missing → guide the user to run tests and collect evidence, then write `gate-2-quality.yml`
    - Gate 2a missing → dispatch eval-authoring skill with spec path, config path, and worktree base
-   - Gate 2b missing → dispatch eval-quality-scorer agent from `${CLAUDE_PLUGIN_ROOT}/agents/eval-quality-scorer/AGENT.md` with spec path, config path, and worktree base
-   - Gate 2c missing → dispatch the comprehension-scorer agent as a fresh subagent (see Gate 2c section below) — never run its logic inline
+   - Gate 2b missing → dispatch the `speculator:eval-quality-scorer:eval-quality-scorer` agent (see Gate 2b section below)
+   - Gate 2c missing → dispatch per the configured mode (see Gate 2c section below): the `speculator:comprehension-scorer:comprehension-scorer` agent as a fresh subagent, or the `asbuilt-gate` skill — never run its logic inline
    - Gate 3 missing → guide the user to run code review, then write `gate-3-review.yml`
    - Gate 4 missing → check all prior gates (required gates plus any enabled opt-in gates), if all pass then write `gate-4-summary.yml`
 
@@ -85,13 +85,8 @@ This gate is opt-in. Only run it when it is active for this spec: `gates.eval-qu
 
 When running Gate 2b:
 
-1. Read the rubric at `${CLAUDE_PLUGIN_ROOT}/rubrics/eval-quality.md`
-2. Read the project config for threshold (default 6.5) and per-dimension minimum (default 4)
-3. Dispatch the `eval-quality-scorer` agent from `${CLAUDE_PLUGIN_ROOT}/agents/eval-quality-scorer/AGENT.md` with:
-   - The spec file path
-   - The project config path
-   - The worktree/project base directory (for test file discovery)
-4. After the agent produces `gate-2b-eval-quality.yml`, read it and present results:
+1. Follow steps 1-2 of `${CLAUDE_PLUGIN_ROOT}/skills/sdlc-run/references/phase-eval-quality.md`: dispatch the scorer with the weights and minimum written inline and **no config path or threshold**, then stamp `threshold` and `result` yourself.
+2. Read the stamped `gate-2b-eval-quality.yml` and present results:
    - Show each dimension score with one-line reasoning
    - Show overall score and pass/fail against threshold
    - Show all flags as actionable feedback
@@ -102,26 +97,26 @@ When running Gate 2b:
 
 This gate is opt-in. Only run it when it is active for this spec: `gates.comprehension.enabled: true` in `.claude/sdlc.local.md` AND, when the block carries a `risk_levels:` allowlist, the spec's effective risk_level is in the list (same predicate as Gate 2b above; see `lib/gates.md` "Risk-level binding"). When the gate is enabled but risk-bound-out, record nothing here — Gate 4 records the `n/a` with its risk-binding rationale.
 
-**Mode routing (v2.13.0):** read `gates.comprehension.mode` from `.claude/sdlc.local.md` (default `legacy` — no behavior change for existing configs). When `gates.comprehension.mode: asbuilt` is configured, dispatch per `${CLAUDE_PLUGIN_ROOT}/skills/asbuilt-gate/SKILL.md` instead of the steps below — the invoking skill reads the threshold and stamps `result` itself (see that skill's Step 6); the evidence file is `evidence/gate-2c-asbuilt.yml` and satisfies Gate 2c when `result: pass`. When `mode` is absent or `legacy`, continue with the steps below unchanged.
+**Mode routing (v2.13.0):** read `gates.comprehension.mode` from `.claude/sdlc.local.md` (default `legacy` — no behavior change for existing configs). When `gates.comprehension.mode: asbuilt` is configured, dispatch per `${CLAUDE_PLUGIN_ROOT}/skills/asbuilt-gate/SKILL.md` instead of the steps below — the invoking skill reads the threshold, stamps `result` itself, and re-judges borderline scores (see that skill's Step 6); the evidence file is `evidence/gate-2c-asbuilt.yml` and satisfies Gate 2c when `result: pass`. When `mode` is absent or `legacy`, continue with the steps below unchanged.
 
 When running Gate 2c:
 
-1. Read the rubric at `${CLAUDE_PLUGIN_ROOT}/rubrics/comprehension.md`
-2. Read the project config for threshold (default 7.0) and per-dimension minimum (default 5)
-3. Dispatch the `comprehension-scorer` agent from `${CLAUDE_PLUGIN_ROOT}/agents/comprehension-scorer/AGENT.md` following the dispatch contract in `${CLAUDE_PLUGIN_ROOT}/skills/sdlc-run/references/phase-comprehension.md` — precondition checks, diff-range resolution, and the full agent input table live there. Evidence goes to `{spec_dir}/{spec_name}/evidence/gate-2c-comprehension.yml`.
+1. Dispatch the `speculator:comprehension-scorer:comprehension-scorer` agent following the dispatch contract in `${CLAUDE_PLUGIN_ROOT}/skills/sdlc-run/references/phase-comprehension.md` — precondition checks, diff-range resolution, and the full agent input table live there. Evidence goes to `{spec_dir}/{spec_name}/evidence/gate-2c-comprehension.yml`.
    - **Cold-read constraint**: the agent reads the spec + diff only — never the implementing session's reasoning, plan, or in-session context. Always dispatch a fresh subagent; never run the agent's logic inline (this matters most when the current session worked on the implementation).
-4. After the agent produces `gate-2c-comprehension.yml`, read it and present results:
+   - **Blinding**: pass the weights and minimum inline — never the config path or the threshold.
+2. **Check for a veto, settle, and stamp** per that reference's Step 5, in that order. A dimension below the minimum or a blocking flag is a final `fail`. Otherwise an `overall` within 0.7 of the threshold is stamped `result: unsettled` until a median-of-3 or a human review settles it. `unsettled` does not satisfy the gate.
+3. Read the stamped `gate-2c-comprehension.yml` and present results:
    - Show each dimension score with one-line reasoning
    - Show overall score and pass/fail against threshold
    - Show all flags as actionable feedback
-   - If passed: suggest proceeding to Gate 3 (review) — the reviewer reads the artifact as preamble
+   - If passed: suggest proceeding to Gate 3 (review) — the reviewer gets the artifact as claims to verify
    - If failed: route by failing dimension per the phase reference's failure table — artifact-quality dimensions (AC Coverage, Accuracy, Scope Containment) may be re-dispatched **once** with the previous artifact's `flags` block as feedback; a **Spec Fidelity** failure is an implementation problem, not an artifact problem — escalate to the user immediately, do not re-dispatch
 
 ## Gate 3: Collecting Review Evidence
 
 When running Gate 3:
 
-1. **Comprehension preamble** (conditional — only when `evidence/gate-2c-comprehension.yml` exists with `result: pass`): read the artifact before evaluating the checklist. It maps each AC to its implementing code and lists unexplained behaviors with classifications, so the review spends its budget on code-quality concerns rather than re-deriving what the diff does.
+1. **Comprehension preamble** (conditional — only when Gate 2c evidence exists with `result: pass`): read whichever applies before evaluating the checklist — `evidence/gate-2c-asbuilt.yml` plus `evidence/asbuilt-artifact.yml` in `mode: asbuilt`, or `evidence/gate-2c-comprehension.yml` in `legacy` mode. It maps each AC to its implementing code and lists unexplained behaviors, which tells you where to look. These are **claims to verify, not facts**: re-verify any claim you rely on, and never skip a checklist item because the artifact "already covered" it. If you dispatch the `speculator:code-reviewer:code-reviewer` agent instead of reviewing inline, pass it the same paths with the framing sentence from `${CLAUDE_PLUGIN_ROOT}/skills/sdlc-run/references/phase-review.md`.
 2. **Read the review rubric** at `${CLAUDE_PLUGIN_ROOT}/rubrics/review.md` and evaluate the implementation against each checklist item.
 3. **Run the mandatory secrets scan** described in the rubric's Security section — actively grep for hardcoded secrets before evaluating the security dimension.
 4. For each checklist area, assess the code and record findings.

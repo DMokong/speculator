@@ -134,6 +134,7 @@ describe("AC10: non-interference — the deterministic pipeline touches only evi
       judgePath: JUDGE_CLEAN,
       specId: "SPEC-049",
       diffRange,
+      diffSha: "a".repeat(40),
       manifestPath,
       threshold: 7.0,
       perDimensionMinimum: 5,
